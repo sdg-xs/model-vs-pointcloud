@@ -17,6 +17,7 @@ Success means that the coordinator can complete the workflow below with the supp
 - Support one active project and one comparison job at a time.
 - Use assisted deviation detection with explicit alignment review and human confirmation.
 - Export findings as CSV.
+- Use `C:/Users/StevenGomba/Downloads/Hemy-Solutions-Design-System-Corrected.html` as the authoritative UI design template. This user instruction replaces the prior industrial/amber visual proposal.
 - Defer Microsoft Fabric connectivity, progress tracking, clash prediction, automatic BIM updates, cloud accounts, and external integrations.
 
 ## Input observations

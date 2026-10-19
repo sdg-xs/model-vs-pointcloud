@@ -64,7 +64,7 @@ Use `docs/superpowers/plans/hemyrso-api-contract.md` as the authoritative bounda
 
 **Consume:** HTTP contract. **Produce:** `frontend/dist` via `npm run build`.
 
-- [ ] Use an industrial drawing-office visual direction: warm paper panels, charcoal viewport, restrained amber accent, clear numbers and controls, no remote fonts/assets. Read frontend-design instructions. Make the desktop workspace practical and responsive with accessible controls and visible focus.
+- [ ] Use the frontend-design skill and `C:/Users/StevenGomba/Downloads/Hemy-Solutions-Design-System-Corrected.html` as the authoritative visual template. User override replaces the earlier industrial/amber direction. Apply the template's navy, neutral canvas, white cards, typography, radii, spacing and component conventions. Bundle its font assets locally. Make the desktop workspace practical and responsive with accessible controls and visible focus.
 - [ ] Add a browser smoke script that asserts real import controls, disabled comparison before confirmation, region controls, job feedback, and reviewed finding controls. Observe an expected failure against the missing interface before implementation.
 - [ ] Implement Three.js orbit/pan/zoom, model and cloud visibility, fit, element picking, model/cloud point picking for paired alignment, reset/solve/confirm alignment, numeric bounding region inputs, sampled comparison colours, sample selection and review, findings list, notes, CSV download, local project create/reopen, errors and polling.
 - [ ] Use a renderer-only origin offset where needed and preserve project coordinates. Dispose old graphics on reload. Selecting comparison points must use measured samples and the accepted transform.
