@@ -18,6 +18,7 @@ Success means that the coordinator can complete the workflow below with the supp
 - Use assisted deviation detection with explicit alignment review and human confirmation.
 - Export findings as CSV.
 - Use `C:/Users/StevenGomba/Downloads/Hemy-Solutions-Design-System-Corrected.html` as the authoritative UI design template. This user instruction replaces the prior industrial/amber visual proposal.
+- Add That Open's IFC properties and model navigation layer, as selected by the user during implementation. Keep the current scan processing and renderer while linking IFC data to rendered elements and findings through GlobalIds. Host all required code and WASM locally.
 - Defer Microsoft Fabric connectivity, progress tracking, clash prediction, automatic BIM updates, cloud accounts, and external integrations.
 
 ## Input observations
@@ -132,3 +133,13 @@ Before implementation, prepare a plan with concrete dependencies, file ownership
 ## Reference boundary
 
 Imerso's public product description at https://www.imerso.com/product describes BIM and scan comparison, adjustable tolerances, review colours, progress tracking, and exports. Those descriptions informed the initial workflow. The distance method, local architecture, provisional threshold, and acceptance criteria above are Hemyrso design choices, not reverse-engineered claims about Imerso.
+
+## Approved IFC data extension
+
+Use That Open's `web-ifc` API for local IFC attributes, property sets, type and material properties, and spatial navigation. The user chose this scope over a full Components/Fragments viewer migration. Retain the current HEMY-styled UI, model/scan coordinates, Python triangle-distance engine, comparison gates, persisted findings, and CSV exports.
+
+Parse the currently selected project IFC in a browser worker using local JavaScript and WASM assets. Provide a searchable model tree or element list and a property inspector. Selecting a renderable tree element highlights and can focus its model geometry. Viewport selection and measured findings open properties through the associated IFC GlobalId. Express IDs are local parser references, never replacements for persisted GlobalIds. Spatial container nodes without geometry can show properties without a geometry-focus action.
+
+The service exposes only the active project's validated IFC bytes through a fixed same-origin endpoint. It does not accept an arbitrary source path in that endpoint. Invalidate and dispose the worker model and its selection on project/source changes. Ignore stale asynchronous query responses. A parser/property failure reports a readable error while leaving the scan review workflow usable.
+
+Verify the worker and property queries against `workshop.ifc`, including an actual viewport element's GlobalId. Confirm the selected GUID matches the Python element mapping and remains unchanged in a finding/CSV after the extension. Re-run the existing UI and backend checks. A complete Fragments rendering migration and IFC editing are deferred.
