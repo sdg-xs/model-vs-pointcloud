@@ -14,6 +14,8 @@ let state,
   loadedProject,
   loadedRevision,
   loadedRun,
+  resultsProject,
+  refreshGeneration = 0,
   busy = false,
   polling;
 let pairs = [],
@@ -98,6 +100,42 @@ function ready() {
     state.project.status !== "invalid"
   );
 }
+function currentResults() {
+  return (
+    ready() && results && resultsProject === state.project.id &&
+    results.id === state.project.active_run &&
+    results.alignment_revision === state.project.alignment.revision
+  );
+}
+function clearResults() {
+  results = null;
+  resultsProject = null;
+  loadedRun = undefined;
+  viewer?.setResults(null);
+  clearResultSelection();
+  renderResults();
+}
+function clearWorkspace() {
+  clearResults();
+  geometry = null;
+  loadedProject = loadedRevision = undefined;
+  pairs = [];
+  pendingSource = pendingTarget = null;
+  for (const kind of ["source", "target"])
+    for (const axis of ["X", "Y", "Z"]) $(`${kind}-${axis}`).value = "0";
+  renderPairs();
+  viewer?.clear();
+  text("selection-info", "No element selected");
+  text("model-count", "—");
+  text("scan-count", "—");
+  text("preview-caption", "No scan preview");
+  text("alignment-badge", "Unavailable");
+  text("alignment-caption", "Load project geometry to review alignment.");
+  text("residuals", "No solved correspondence residuals.");
+  $("evidence").replaceChildren();
+  $("findings-list").replaceChildren();
+  text("finding-count", "0");
+}
 function updateButtons() {
   const active = isRunning(),
     available = ready() && !active;
@@ -108,11 +146,12 @@ function updateButtons() {
     !available || pairs.length < 3 || !!pendingSource || !!pendingTarget;
   $("reset").disabled = !available;
   $("compare").disabled = !available || !state?.project?.alignment.confirmed;
-  $("inspect-sample").disabled = !results || active;
+  $("inspect-sample").disabled = !currentResults() || active;
   $("save-finding").disabled =
-    active || (!selectedFinding && selectedSample === null);
+    !available ||
+    (!selectedFinding && (!currentResults() || selectedSample === null));
   $("review-state").disabled = $("review-notes").disabled =
-    active || (!selectedFinding && selectedSample === null);
+    $("save-finding").disabled;
   text(
     "compare-gate",
     state?.project?.alignment.confirmed
@@ -127,6 +166,8 @@ function showJob(job) {
 }
 async function action(work) {
   if (isRunning()) return;
+  ++refreshGeneration;
+  clearTimeout(polling);
   busy = true;
   clearError();
   updateButtons();
@@ -140,10 +181,23 @@ async function action(work) {
   }
 }
 async function refresh() {
-  state = await api("state");
+  const generation = ++refreshGeneration;
+  const current = () => generation === refreshGeneration;
+  let nextState;
+  try {
+    nextState = await api("state");
+  } catch (error) {
+    if (current()) throw error;
+    return;
+  }
+  if (!current()) return;
+  state = nextState;
   showJob(state.job);
   const project = state.project;
   if (!project) {
+    clearWorkspace();
+    text("project-name", "No project loaded");
+    text("project-path", "Open or import local sources");
     for (const [id, value] of [
       ["ifc-path", state.defaults.ifc_path],
       ["e57-path", state.defaults.e57_path],
@@ -159,7 +213,16 @@ async function refresh() {
       (!project.status && state.job.status === "ready")
     ) {
       if (loadedProject !== project.id) {
-        const next = await api("geometry");
+        clearWorkspace();
+        updateButtons();
+        let next;
+        try {
+          next = await api("geometry");
+        } catch (error) {
+          if (current()) throw error;
+          return;
+        }
+        if (!current()) return;
         geometry = next;
         loadedProject = project.id;
         loadedRevision = undefined;
@@ -178,12 +241,30 @@ async function refresh() {
         $("project-panel").open = false;
       }
       if (loadedRevision !== project.alignment.revision) {
+        clearResults();
         viewer?.setAlignment(project.alignment.matrix);
         loadedRevision = project.alignment.revision;
         clearResultSelection();
       }
       if (loadedRun !== project.active_run) {
-        results = project.active_run ? await api("results") : null;
+        clearResults();
+        updateButtons();
+        let next = null;
+        try {
+          next = project.active_run ? await api("results") : null;
+        } catch (error) {
+          if (current()) throw error;
+          return;
+        }
+        if (!current()) return;
+        if (
+          next &&
+          (next.id !== project.active_run ||
+            next.alignment_revision !== project.alignment.revision)
+        )
+          throw Error("Results no longer match the active run and alignment. Refresh the project.");
+        results = next;
+        resultsProject = project.id;
         loadedRun = project.active_run;
         viewer?.setResults(results);
         clearResultSelection();
@@ -193,13 +274,8 @@ async function refresh() {
       renderEvidence();
       syncVisibility();
       renderFindings();
-    } else if (project.status === "invalid" || project.status === "failed") {
-      results = null;
-      geometry = null;
-      loadedProject = null;
-      viewer?.setResults(null);
-      clearResultSelection();
-      renderResults();
+    } else {
+      clearWorkspace();
     }
   }
   updateButtons();
@@ -324,6 +400,9 @@ function clearResultSelection() {
   selectedSample = null;
   selectedFinding = null;
   viewer?.clearSelection();
+  text("selection-info", "No element selected");
+  $("sample-index").value = "0";
+  $("sample-index").removeAttribute("max");
   text("review-title", "No sample selected");
   text(
     "sample-detail",
@@ -335,7 +414,7 @@ function clearResultSelection() {
 }
 function selectSample(index) {
   if (
-    !results ||
+    !currentResults() ||
     !Number.isInteger(index) ||
     index < 0 ||
     index >= results.points.length
@@ -370,6 +449,8 @@ function selectSample(index) {
   updateButtons();
 }
 function selectFinding(finding) {
+  if (!ready() || !state.project.findings.some((item) =>
+    item.id === finding.id && item.run_id === finding.run_id)) return;
   selectedFinding = finding;
   selectedSample = finding.run_id === results?.id ? finding.sample_index : null;
   text("review-title", finding.guid || "Unknown candidate element");
@@ -418,6 +499,7 @@ function renderPairs() {
   updateButtons();
 }
 function picked(pick) {
+  if (!ready() || isRunning()) return;
   try {
     if (pick.kind === "sample") {
       selectSample(pick.index);
@@ -534,30 +616,20 @@ $("add-pair").onclick = () => {
 $("import-form").onsubmit = (event) => {
   event.preventDefault();
   action(async () => {
+    clearWorkspace();
     const response = await api("project", "POST", {
       ifc_path: $("ifc-path").value,
       e57_path: $("e57-path").value,
       output_dir: $("output-dir").value,
     });
-    loadedProject = null;
-    geometry = null;
-    results = null;
-    loadedRun = undefined;
-    pairs = [];
-    renderPairs();
-    clearResultSelection();
-    viewer?.setResults(null);
     showJob(response.job);
     await refresh();
   });
 };
 $("open-project").onclick = () =>
   action(async () => {
+    clearWorkspace();
     await api("project/open", "POST", { output_dir: $("output-dir").value });
-    loadedProject = null;
-    pairs = [];
-    pendingSource = pendingTarget = null;
-    renderPairs();
     await refresh();
   });
 $("solve").onclick = () =>

@@ -1,5 +1,111 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+
+// Execute the actual lifecycle with controlled failures and response ordering.
+async function lifecycleRegressions() {
+  const elements = new Map();
+  const element = () => ({
+    textContent: "", value: "0", hidden: false, checked: false,
+    dataset: {}, validity: { valid: true }, children: [],
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; },
+    setAttribute() {}, removeAttribute() {}, addEventListener() {}, dispatchEvent() {},
+  });
+  const graphics = { geometry: null, results: null };
+  const viewer = {
+    load(value) { graphics.geometry = value; },
+    setResults(value) { graphics.results = value; },
+    clear() { graphics.geometry = graphics.results = null; },
+    setAlignment() {}, setRegion() {}, clearSelection() {}, visibility() {},
+    selectPoint() {}, setMode() {}, fit() {},
+  };
+  const identity = [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+  const project = (id) => ({ id, name: id, status: "ready", alignment: {matrix: identity, revision: 1, confirmed: true, rms_mm: null}, active_run: `run-${id}`, findings: [] });
+  let current = project("A"), failResults = false;
+  const geometry = { model: {bounds: [[0,0,0],[1,1,1]], elements: [{type: "IfcWall"}]}, scan: {points: [[0,0,0]], valid_count: 1, bounds: [[0,0,0],[1,1,1]]} };
+  const context = vm.createContext({
+    document: {getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); }, createElement: element},
+    createViewer: () => viewer, setTimeout, clearTimeout, console,
+    fetch: async (url) => {
+      const path = url.split("/").pop();
+      if (path === "results" && failResults) throw Error("simulated result fetch failure");
+      const value = path === "state" ? {project: structuredClone(current), job: {status: "ready"}} : path === "geometry" ? {...geometry, owner: current.id, alignment: current.alignment} : {id: current.active_run, alignment_revision: 1, points: [[0,0,0]], distances_mm: [30], suspect: [true], tolerance_mm: 20, element_indices: [0], sample_count: 1, warnings: []};
+      return {ok: true, json: async () => value};
+    },
+  });
+  let source = await readFile("frontend/app.js", "utf8");
+  source = source.replace('import { createViewer } from "./viewer.js";', "");
+  source = source.slice(0, source.lastIndexOf('refresh().catch'));
+  vm.runInContext(source, context);
+  await vm.runInContext("refresh()", context);
+  vm.runInContext("selectSample(0); pairs.push({source:[0,0,0],target:[0,0,0]}); pendingSource=[1,2,3]", context);
+  current = project("B");
+  failResults = true;
+  await assert.rejects(vm.runInContext("refresh()", context), /simulated/);
+  vm.runInContext("updateButtons()", context);
+  assert.equal(elements.get("inspect-sample").disabled, true, "failed B load must not expose A samples");
+  assert.equal(elements.get("save-finding").disabled, true);
+  assert.equal(graphics.results, null);
+  assert.equal(vm.runInContext("pairs.length", context), 0);
+  assert.equal(vm.runInContext("pendingSource", context), null);
+  current.status = "invalid";
+  await vm.runInContext("refresh()", context);
+  assert.equal(graphics.geometry, null, "invalid geometry must be removed from viewer");
+
+  // Hold an old state response while a newer refresh finishes.
+  failResults = false;
+  current = project("C");
+  const normalFetch = context.fetch;
+  let release;
+  context.fetch = (url, options) => {
+    if (url === "/api/state") {
+      context.fetch = normalFetch;
+      return new Promise((resolve) => { release = () => resolve({ok:true,json:async()=>({project:project("OLD"),job:{status:"ready"}})}); });
+    }
+    return normalFetch(url, options);
+  };
+  const oldRefresh = vm.runInContext("refresh()", context);
+  await vm.runInContext("refresh()", context);
+  release();
+  await oldRefresh;
+  assert.equal(vm.runInContext("state.project.id", context), "C", "out-of-order state response must be ignored");
+  assert.equal(vm.runInContext("results.id", context), "run-C");
+  for (const endpoint of ["geometry", "results"]) {
+    current = project(`old-${endpoint}`);
+    let releaseResponse, started;
+    const waiting = new Promise((resolve) => { started = resolve; });
+    context.fetch = async (url, options) => {
+      const response = await normalFetch(url, options);
+      if (url === `/api/${endpoint}`) {
+        context.fetch = normalFetch;
+        return new Promise((resolve) => { releaseResponse = () => resolve(response); started(); });
+      }
+      return response;
+    };
+    const old = vm.runInContext("refresh()", context);
+    await waiting;
+    current = project(`new-${endpoint}`);
+    await vm.runInContext("refresh()", context);
+    releaseResponse();
+    await old;
+    assert.equal(vm.runInContext("results.id", context), `run-new-${endpoint}`);
+    assert.equal(graphics.geometry.owner, `new-${endpoint}`);
+  }
+  current = project("mismatch");
+  context.fetch = async (url, options) => {
+    const response = await normalFetch(url, options);
+    if (url === "/api/results") return {ok:true,json:async()=>({...await response.json(),alignment_revision:999})};
+    return response;
+  };
+  await assert.rejects(vm.runInContext("refresh()", context), /no longer match/);
+  vm.runInContext("updateButtons()", context);
+  assert.equal(elements.get("inspect-sample").disabled, true);
+  assert.equal(graphics.results, null);
+  console.log("PASS: project failure, graphics disposal, correspondence reset, and out-of-order refresh regressions.");
+}
+await lifecycleRegressions();
 
 const browser = await chromium.launch({
   executablePath:
@@ -67,7 +173,8 @@ const scan = {
 };
 let project = null,
   running = 0,
-  comparison = null;
+  comparison = null,
+  resultFailure = false;
 const job = () => ({
   status: running ? "running" : project ? "ready" : "idle",
   stage: running ? "Decoding E57 station 1" : "Ready",
@@ -108,6 +215,10 @@ await page.route("**/api/**", async (route) => {
     };
     running = 2;
     response = { job: job() };
+  } else if (url.pathname === "/api/project/open") {
+    project = {...project, id: "project-B", name: "Project B", findings: [], active_run: "run-B", status: body.output_dir === "invalid-project" ? "invalid" : "ready"};
+    resultFailure = true;
+    response = {project, job: job()};
   } else if (url.pathname === "/api/geometry")
     response = { model, scan, alignment };
   else if (url.pathname === "/api/alignment/confirm") {
@@ -151,7 +262,10 @@ await page.route("**/api/**", async (route) => {
     };
     running = 2;
     response = { job: job() };
-  } else if (url.pathname === "/api/results") response = comparison;
+  } else if (url.pathname === "/api/results") {
+    if (resultFailure) return route.fulfill({status:500,contentType:"application/json",body:JSON.stringify({detail:"simulated B result fetch failure"})});
+    response = comparison;
+  }
   else if (url.pathname === "/api/findings") {
     response = {
       ...body,
@@ -294,8 +408,23 @@ try {
     path: ".hemyrso/ui-smoke-mobile.png",
     fullPage: true,
   });
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await page.locator("#project-panel").evaluate((panel) => { panel.open = true; });
+  await page.locator("#open-project").click();
+  await page.getByText("simulated B result fetch failure", {exact:true}).waitFor();
+  assert.equal(await page.locator("#inspect-sample").isDisabled(), true);
+  assert.equal(await page.locator("#save-finding").isDisabled(), true);
+  assert.equal(await page.locator("#run-info").isHidden(), true);
+  assert.equal(await page.locator("#pair-list li").count(), 0);
+  await page.locator("#project-panel").evaluate((panel) => { panel.open = true; });
+  await page.locator("#output-dir").fill("invalid-project");
+  await page.locator("#open-project").click();
+  await page.locator("#viewer-empty").waitFor({state:"visible"});
+  assert.equal(await page.locator("#inspect-sample").isDisabled(), true);
+  assert.deepEqual(errors, []);
+  assert.deepEqual(remoteRequests, []);
   console.log(
-    "PASS: import feedback, paired alignment solve, confirmation gate, numeric region, measured sample review/update, notes, CSV and responsive layout in real Chrome.",
+    "PASS: import feedback, alignment, region, reviewed findings, CSV, responsive layout, failed project results and invalid graphics cleanup in real Chrome.",
   );
 } finally {
   await browser.close();

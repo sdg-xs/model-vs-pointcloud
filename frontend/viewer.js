@@ -65,9 +65,14 @@ export function createViewer(host, onPick) {
     group.add(object);
     return object;
   }
-  function load(value) {
+  function clear() {
     [...group.children].forEach(dispose);
     model = cloud = measurements = marker = highlight = region = null;
+    data = null;
+    host.querySelector("#viewer-empty").hidden = false;
+  }
+  function load(value) {
+    clear();
     data = value;
     offset.copy(
       vector(value.model.bounds[0])
@@ -272,6 +277,7 @@ export function createViewer(host, onPick) {
     renderer.render(scene, camera);
   });
   return {
+    clear,
     load,
     setAlignment,
     setResults,
