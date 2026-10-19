@@ -1,6 +1,6 @@
 # Hemyrso local deviation review MVP
 
-Status: Written specification awaiting user review. The conversational design was approved on 2026-10-19. Implementation starts after review of this specification and the implementation plan.
+Status: Approved for implementation on 2026-10-19. The user requested implementation after receiving this written specification. Implementation follows `docs/superpowers/plans/2026-10-19-hemyrso-mvp.md`.
 
 ## Purpose and users
 
