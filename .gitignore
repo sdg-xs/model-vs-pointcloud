@@ -1,0 +1,10 @@
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+.hemyrso/
+.superpowers/
+frontend/dist/
+workshop-scan-bim-viewer/
+*.pyc
+*.log
