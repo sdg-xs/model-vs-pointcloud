@@ -194,3 +194,69 @@ def test_failed_import_reports_stage_and_error(tmp_path):
         assert state['job']['stage'] == 'Converting test model'
         assert 'No usable IFC' in state['job']['error']
         assert client.get('/api/geometry').status_code == 409
+
+
+def test_invalidated_worker_keeps_project_exclusive_until_exit(setup, monkeypatch):
+    client, args, app = setup
+    imported(client, args)
+    other_args = {**args, 'output_dir': args['output_dir'] + '-other'}
+    with TestClient(create_app(root=app.state.store.root, import_ifc=model, import_e57=scan), base_url='http://127.0.0.1:8765') as other:
+        imported(other, other_args)
+    client.post('/api/alignment/confirm')
+    entered, release = threading.Event(), threading.Event()
+    from hemyrso import geometry
+    original = geometry.compare
+    def blocked(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(geometry, 'compare', blocked)
+    try:
+        assert client.post('/api/compare', json={}).status_code == 200
+        assert entered.wait(2)
+        from pathlib import Path
+        Path(args['e57_path']).write_text('replacement scan')
+        assert client.get('/api/geometry').status_code == 409
+        assert client.post('/api/project', json={**args, 'output_dir': args['output_dir'] + '-new'}).status_code == 409
+        assert client.post('/api/project/open', json={'output_dir': other_args['output_dir']}).status_code == 409
+        assert client.get('/api/state').json()['job']['status'] == 'running'
+    finally:
+        release.set()
+    failed = wait(client)
+    assert failed['job']['status'] == 'failed'
+    assert failed['project']['runs'] == []
+    assert failed['project']['active_run'] is None
+    assert json.loads((Path(other_args['output_dir']) / 'manifest.json').read_text())['runs'] == []
+    assert client.post('/api/project', json={**args, 'output_dir': args['output_dir'] + '-new'}).status_code == 200
+    selected = wait(client)
+    assert selected['job']['status'] == 'ready'
+    assert selected['project']['runs'] == []
+
+
+def test_comparison_rechecks_hash_before_publishing(setup, monkeypatch):
+    client, args, app = setup
+    imported(client, args)
+    client.post('/api/alignment/confirm')
+    entered, release = threading.Event(), threading.Event()
+    from hemyrso import geometry
+    original = geometry.compare
+    def blocked(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(geometry, 'compare', blocked)
+    try:
+        client.post('/api/compare', json={})
+        assert entered.wait(2)
+        import os
+        from pathlib import Path
+        path = Path(args['e57_path'])
+        before = path.stat()
+        path.write_text('xxxx')
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    finally:
+        release.set()
+    state = wait(client)
+    assert state['job']['status'] == 'failed'
+    assert state['project']['runs'] == []
+    assert client.get('/api/geometry').status_code == 409

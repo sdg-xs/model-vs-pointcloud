@@ -46,6 +46,7 @@ class ProjectStore:
         self.model = self.scan = None
         self.guard = threading.RLock()
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='hemyrso')
+        self.active_job = None
         self.lock = None
         self.directory = None
 
@@ -119,7 +120,7 @@ class ProjectStore:
             return {key: archive[key] for key in archive.files}
 
     def idle(self):
-        if self.job['status'] == 'running':
+        if self.active_job is not None:
             raise ProjectError('A processing job is already running', 409)
 
     def ready(self):
@@ -136,7 +137,7 @@ class ProjectStore:
     def invalidate(self):
         self.project['status'], self.project['active_run'] = 'invalid', None
         self.model = self.scan = None
-        self.job = dict(status='failed', stage='Source identity check', error='Source files changed or unavailable; cached geometry and results are invalid. Import into a new output directory.')
+        self.job = dict(status='running' if self.active_job is not None else 'failed', stage='Source identity check', error='Source files changed or unavailable; cached geometry and results are invalid. Import into a new output directory.')
         self.save()
         raise ProjectError(self.job['error'], 409)
 
@@ -158,19 +159,33 @@ class ProjectStore:
     def submit(self, stage, work):
         self.job = dict(status='running', stage=stage, error=None)
         self.save()
+        token = object()
+        self.active_job = token
+        project = self.project
         def run():
             try:
-                work()
+                work(token)
                 with self.guard:
+                    if self.project is not project or self.active_job is not token:
+                        raise ProjectError('Processing project changed; result discarded', 409)
                     self.job = dict(status='ready', stage='Ready', error=None)
                     self.save()
             except Exception as error:
                 with self.guard:
-                    if self.project['status'] == 'importing':
-                        self.project['status'] = 'failed'
-                    self.job = dict(status='failed', stage=self.job['stage'], error=str(error))
-                    self.save()
-        self.executor.submit(run)
+                    if self.project is project and self.active_job is token:
+                        if project['status'] == 'importing':
+                            project['status'] = 'failed'
+                        self.job = dict(status='failed', stage=self.job['stage'], error=str(error))
+                        self.save()
+            finally:
+                with self.guard:
+                    if self.active_job is token:
+                        self.active_job = None
+        try:
+            self.executor.submit(run)
+        except Exception:
+            self.active_job = None
+            raise
         return dict(job=copy.deepcopy(self.job))
 
     def create(self, ifc_path, e57_path, output_dir):
@@ -191,7 +206,8 @@ class ProjectStore:
                 output_dir=str(directory), ifc_path=str(sources[0]), e57_path=str(sources[1]),
                 sources={}, status='importing', model_summary=None, scan_summary=None,
                 artifacts={}, alignment=alignment(), runs=[], active_run=None, findings=[])
-            def work():
+            project = self.project
+            def work(token):
                 self.stage('Hashing source files')
                 identities = {key: identity(path) for key, path in zip(['ifc', 'e57'], sources)}
                 try:
@@ -205,6 +221,8 @@ class ProjectStore:
                 if identities != {key: identity(path) for key, path in zip(['ifc', 'e57'], sources)}:
                     raise ValueError('Source files changed during import; choose a new project and retry')
                 with self.guard:
+                    if self.project is not project or self.active_job is not token:
+                        raise ProjectError('Processing project changed; import discarded', 409)
                     self.project['sources'] = identities
                     self.project['model_summary'] = {k: v for k, v in model.items() if k not in ('vertices', 'faces', 'triangle_elements')}
                     self.project['model_summary'].update(vertex_count=len(model['vertices']), triangle_count=len(model['faces']))
@@ -281,20 +299,33 @@ class ProjectStore:
             if not self.project['alignment']['confirmed']:
                 raise ProjectError('Confirm alignment before comparison', 409)
             accepted = copy.deepcopy(self.project['alignment'])
-            def work():
-                self.stage('Verifying source hashes')
-                if self.project['sources'] != {key: identity(self.path(self.project[key + '_path'])) for key in ['ifc', 'e57']}:
+            project, model, scan = self.project, self.model, self.scan
+            sources = copy.deepcopy(project['sources'])
+            settings = copy.deepcopy(settings)
+            def verify_sources():
+                try:
+                    unchanged = sources == {key: identity(source['path']) for key, source in sources.items()}
+                except OSError:
+                    unchanged = False
+                if not unchanged:
                     with self.guard:
                         self.invalidate()
-                result = geometry.compare(self.model['vertices'], self.model['faces'], self.model['triangle_elements'],
-                    self.scan['points'], accepted['matrix'], progress=self.stage, **settings)
+            def work(token):
+                self.stage('Verifying source hashes')
+                verify_sources()
+                result = geometry.compare(model['vertices'], model['faces'], model['triangle_elements'],
+                    scan['points'], accepted['matrix'], progress=self.stage, **settings)
+                self.stage('Verifying sources before publishing results')
+                verify_sources()
                 with self.guard:
+                    if self.project is not project or self.active_job is not token:
+                        raise ProjectError('Processing project changed; result discarded', 409)
                     self.ready()
                     run_id = str(uuid4())
                     array_keys = ['points', 'distances_mm', 'element_indices', 'suspect']
                     summary = {key: value for key, value in result.items() if key not in array_keys}
                     summary.update(id=run_id, alignment_revision=accepted['revision'], alignment=accepted,
-                        sources=copy.deepcopy(self.project['sources']), created_at=now(),
+                        sources=sources, created_at=now(),
                         artifact=self.save_arrays('run-' + run_id, result, array_keys), status='ready')
                     self.project['runs'].append(summary)
                     self.project['active_run'] = run_id
