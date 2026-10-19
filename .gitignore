@@ -4,6 +4,8 @@ __pycache__/
 .pytest_cache/
 .hemyrso/
 .superpowers/
+.playwright-cli/
+output/playwright/
 frontend/dist/
 workshop-scan-bim-viewer/
 *.pyc
