@@ -1,6 +1,7 @@
 """Same-origin, loopback-only HTTP interface for the local review application."""
 from contextlib import asynccontextmanager
 import csv
+import hashlib
 import io
 from pathlib import Path
 from typing import Literal
@@ -72,7 +73,7 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load
         response = await call_next(request)
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'no-referrer'
-        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'"
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'"
         return response
 
     @app.exception_handler(ProjectError)
@@ -112,6 +113,17 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load
                 points = points[np.linspace(0, len(points) - 1, 100000, dtype=np.int64)]
             scan.update(points=points.tolist(), preview_count=len(points), preview_sampled=len(points) < store.scan['valid_count'])
             return dict(model=model, scan=scan, alignment=store.project['alignment'])
+
+    @app.get('/api/ifc')
+    def get_ifc():
+        with store.guard:
+            store.ready()
+            source = store.project['sources']['ifc']
+            content = Path(source['path']).read_bytes()
+            if hashlib.sha256(content).hexdigest() != source['sha256']:
+                store.invalidate()
+            return Response(content, media_type='application/octet-stream', headers={
+                'Cache-Control': 'no-store', 'X-Hemyrso-Project': store.project['id']})
 
     @app.post('/api/alignment')
     def set_alignment(body: Alignment):

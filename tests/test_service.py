@@ -260,3 +260,24 @@ def test_comparison_rechecks_hash_before_publishing(setup, monkeypatch):
     assert state['job']['status'] == 'failed'
     assert state['project']['runs'] == []
     assert client.get('/api/geometry').status_code == 409
+
+
+def test_ifc_source_is_active_validated_and_local(setup):
+    from pathlib import Path
+    client, args, app = setup
+    assert client.get('/api/ifc').status_code == 409
+    imported(client, args)
+    source = Path(args['ifc_path'])
+    response = client.get('/api/ifc?path=not-allowed.ifc')
+    assert response.status_code == 200
+    assert response.content == source.read_bytes()
+    assert response.headers['cache-control'] == 'no-store'
+    assert client.get('/api/ifc', headers={'Origin': 'https://evil.test'}).status_code == 403
+    assert client.get('/api/ifc', headers={'Sec-Fetch-Site': 'cross-site'}).status_code == 403
+    # A replacement with unchanged size and mtime must still fail its content hash.
+    stat = source.stat()
+    source.write_bytes(b'other')
+    import os
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert client.get('/api/ifc').status_code == 409
+    assert client.get('/api/geometry').status_code == 409

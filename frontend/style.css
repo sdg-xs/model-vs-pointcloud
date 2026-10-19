@@ -1246,3 +1246,20 @@ legend {
     height: clamp(300px, calc(100vh - 410px), 650px);
   }
 }
+.ifc-panel { margin: 16px 0; }
+.ifc-layout { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); gap: 24px; padding: 20px; }
+#ifc-tree { max-height: 360px; overflow: auto; }
+.ifc-node { display: block; width: 100%; text-align: left; background: transparent; color: #002340; border: 0; border-bottom: 1px solid #e9eef4; border-radius: 0; font-size: 11px; overflow-wrap: anywhere; }
+.ifc-node[aria-pressed="true"] { background: #e6f0ff; color: #1769e0; }
+#ifc-selected { overflow-wrap: anywhere; }
+#ifc-properties { max-height: 420px; overflow: auto; font-size: 11px; margin-top: 12px; }
+#ifc-properties details { border-top: 1px solid #e9eef4; padding: 10px 0; }
+.ifc-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.ifc-table td { padding: 6px; vertical-align: top; overflow-wrap: anywhere; border-bottom: 1px solid #e9eef4; }
+.ifc-table td:first-child { color: #65758a; width: 43%; }
+.view-controls { padding: 8px 14px; border-top: 1px solid #e9eef4; }
+.view-controls label { font-size: 10px; }
+.view-controls select { padding: 6px; min-width: 90px; }
+.view-controls input[type="number"] { max-width: 105px; padding: 6px; }
+.view-controls .hint { margin: 5px 0 0; font-size: 9px; }
+@media (max-width: 700px) { .ifc-layout { grid-template-columns: 1fr; } }

@@ -33,3 +33,17 @@ Run the behavioral checks:
 ```
 
 Synthetic fixtures verify the distance and persistence workflow. Real workshop measurements remain provisional until compared with independently verified site evidence.
+
+IFC properties and navigation use That Open's pinned `web-ifc` browser parser in a local worker with a local WASM asset. Search the spatial structure or rendered elements by name, IFC class or GlobalId. Selecting a surface, navigation entry, measured sample or finding links to the same IFC identity. The inspector separates attributes, occurrence/type property sets, materials and type objects; empty relationships remain empty. Raw IFC attributes and property values retain their source units (which may differ from the viewer's metre coordinates). A failed properties parser leaves scan comparison and finding review available.
+
+Use Overlay/Scan/Model display presets, IFC category colours, isometric/top/interior cameras, Focus, Isolate and Show all to inspect the scene. The upper Z cut uses project metres and clips model, scan and measurements consistently, including picking. Press F outside editable controls to fit the visible scene. These controls do not change comparison samples, distances, threshold, run identity or export provenance. Selected-element evidence counts only active-run samples attributed to that nearest model surface; the within-threshold ratio is sampled proximity evidence, not coverage or progress.
+
+Frontend checks (Chrome installed at the default Windows path, or set `CHROME_PATH`):
+
+```powershell
+npm --cache .hemyrso/npm-cache run build
+npm --cache .hemyrso/npm-cache run test:ui
+npm --cache .hemyrso/npm-cache run test:ifc
+```
+
+The browser checks start temporary local fixture servers and do not change the running application's project. `test:ifc` reads the supplied workshop IFC, matches an element against Python's actual geometry mapping, exercises the real local WASM parser and verifies clipping/isolation picking.

@@ -4,10 +4,12 @@
   "type": "module",
   "scripts": {
     "build": "node frontend/build.mjs",
-    "test:ui": "node tests/ui-smoke.mjs"
+    "test:ui": "node tests/ui-smoke.mjs",
+    "test:ifc": "node tests/ifc-data-smoke.mjs"
   },
   "dependencies": {
-    "three": "0.180.0"
+    "three": "0.180.0",
+    "web-ifc": "0.0.78"
   },
   "devDependencies": {
     "esbuild": "0.25.11",

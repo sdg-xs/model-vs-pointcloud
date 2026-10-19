@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
+import { createServer } from "node:http";
+import { resolve, extname, sep } from "node:path";
 
 // Execute the actual lifecycle with controlled failures and response ordering.
 async function lifecycleRegressions() {
@@ -27,7 +29,7 @@ async function lifecycleRegressions() {
   const geometry = { model: {bounds: [[0,0,0],[1,1,1]], elements: [{type: "IfcWall"}]}, scan: {points: [[0,0,0]], valid_count: 1, bounds: [[0,0,0],[1,1,1]]} };
   const context = vm.createContext({
     document: {getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); }, createElement: element},
-    createViewer: () => viewer, setTimeout, clearTimeout, console,
+    createViewer: () => viewer, createIfcPanel: () => ({load() {}, dispose() {}, select() {}, evidence() {}}), createViewControls: () => ({reset() {}}), setTimeout, clearTimeout, console,
     fetch: async (url) => {
       const path = url.split("/").pop();
       if (path === "results" && failResults) throw Error("simulated result fetch failure");
@@ -36,7 +38,7 @@ async function lifecycleRegressions() {
     },
   });
   let source = await readFile("frontend/app.js", "utf8");
-  source = source.replace('import { createViewer } from "./viewer.js";', "");
+  source = source.replace(/^import .*;$/gm, "");
   source = source.slice(0, source.lastIndexOf('refresh().catch'));
   vm.runInContext(source, context);
   await vm.runInContext("refresh()", context);
@@ -107,6 +109,57 @@ async function lifecycleRegressions() {
 }
 await lifecycleRegressions();
 
+async function ifcResponseRegressions() {
+  const elements = new Map();
+  const element = () => ({textContent:"",value:"",style:{},children:[],append(...values){this.children.push(...values);},replaceChildren(...values){this.children=values;this.textContent="";},setAttribute(){}});
+  const workers = [];
+  const context = vm.createContext({
+    document: {createElement:element}, setTimeout, clearTimeout,
+    Worker: class { constructor(){workers.push(this);} postMessage(){} terminate(){} },
+  });
+  let source = await readFile("frontend/ifc-panel.js","utf8");
+  source = source.replace("export function", "function");
+  vm.runInContext(source,context);
+  context.host = {querySelector(selector){if(!elements.has(selector))elements.set(selector,element());return elements.get(selector);}};
+  vm.runInContext('panel=createIfcPanel(host,null,()=>null,()=>{})',context);
+  const geometry={model:{elements:[{guid:"CURRENT",type:"IfcWall",name:"Current"}]}};
+  context.geometry=geometry;
+  vm.runInContext('panel.load("A",geometry)',context);
+  const stale=workers[0].onmessage;
+  vm.runInContext('panel.load("B",geometry)',context);
+  const tree=(guid)=>({GlobalId:{value:guid},Name:{value:guid},type:"IFCPROJECT",children:[]});
+  stale({data:{type:"load",project:"A",value:tree("STALE")}});
+  assert.match(elements.get("#ifc-status").textContent,/Reading local IFC structure/);
+  workers[1].onmessage({data:{type:"load",project:"B",value:tree("CURRENT")}});
+  assert.match(elements.get("#ifc-status").textContent,/navigation entries/);
+  vm.runInContext('panel.select("CURRENT")',context);
+  const token=0;
+  // Even a matching GUID from an old worker cannot replace current properties.
+  stale({data:{type:"properties",project:"A",guid:"CURRENT",token,value:{guid:"CURRENT"}}});
+  assert.match(elements.get("#ifc-properties").textContent,/Reading IFC properties/);
+  vm.runInContext('panel.dispose()',context);
+  console.log("PASS: stale IFC worker responses cannot populate a replacement project.");
+}
+await ifcResponseRegressions();
+
+
+// Chrome attachment downloads can bypass Playwright routing. Serve the download
+// from a real local fixture, independent of whichever project the live app has open.
+const fixture = createServer(async (request,response) => {
+  if (request.url.startsWith("/api/export.csv")) {
+    response.writeHead(200,{"Content-Type":"text/csv","Content-Disposition":'attachment; filename="hemyrso-findings.csv"'});
+    response.end("id,notes\nfinding-smoke,checked"); return;
+  }
+  try {
+    const directory=resolve("frontend/dist"), path=resolve(directory,"."+(request.url==="/"?"/index.html":new URL(request.url,"http://localhost").pathname));
+    if (!path.startsWith(directory+sep)) throw Error("Asset outside fixture");
+    response.setHeader("Content-Type", ({".html":"text/html",".js":"application/javascript",".css":"text/css",".woff2":"font/woff2"})[extname(path)] || "application/octet-stream");
+    response.setHeader("Content-Security-Policy","default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'");
+    response.end(await readFile(path));
+  } catch {response.writeHead(404);response.end();}
+});
+await new Promise(resolve=>fixture.listen(0,"127.0.0.1",resolve));
+const fixtureURL=`http://127.0.0.1:${fixture.address().port}`;
 const browser = await chromium.launch({
   executablePath:
     process.env.CHROME_PATH ||
@@ -115,6 +168,18 @@ const browser = await chromium.launch({
   args: ["--use-angle=swiftshader", "--enable-webgl"],
 });
 const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
+// The actual parser is exercised by test:ifc; this fixture keeps UI state deterministic.
+await page.addInitScript(() => {
+  window.Worker = class {
+    postMessage(request) {
+      if (request.type === "load") {
+        this.project = request.project;
+        setTimeout(() => this.onmessage?.({data:{type:"load",project:this.project,token:request.token,value:{expressID:1,type:"IFCPROJECT",Name:{value:"Test project"},GlobalId:{value:"TEST-PROJECT"},children:[{expressID:2,type:"IFCSLAB",Name:{value:"Test slab"},GlobalId:{value:"TEST-WALL"},children:[]}]}}}), 10);
+      } else setTimeout(() => this.onmessage?.({data:{...request, project:this.project,value:{guid:request.guid,attributes:{GlobalId:{value:request.guid},Name:{value:"Test slab"}},propertySets:[],typePropertySets:[],materials:[],typeMaterials:[],types:[]}}}), 10);
+    }
+    terminate() { this.onmessage = null; }
+  };
+});
 const errors = [];
 const remoteRequests = [];
 page.on("pageerror", (error) => errors.push(error.message));
@@ -180,7 +245,7 @@ const job = () => ({
   stage: running ? "Decoding E57 station 1" : "Ready",
   error: null,
 });
-await page.route("**/api/**", async (route) => {
+await page.context().route("**/api/**", async (route) => {
   const request = route.request(),
     url = new URL(request.url()),
     body = request.postDataJSON();
@@ -298,7 +363,7 @@ await page.route("**/api/**", async (route) => {
   });
 });
 try {
-  await page.goto(process.env.BASE_URL || "http://127.0.0.1:8765");
+  await page.goto(fixtureURL);
   await page.getByLabel("IFC model path").waitFor({ timeout: 5000 });
   assert.equal(
     await page
@@ -374,13 +439,42 @@ try {
   await page
     .getByRole("button", { name: "Inspect sample", exact: true })
     .click();
+  await page.locator("#ifc-selected").filter({hasText:"TEST-WALL"}).waitFor();
+  await page.getByText("Sampled proximity evidence: 2 / 3", {exact:false}).waitFor();
+  await page.getByLabel("Find an element").fill("Test slab");
+  await page.locator(".ifc-node").click();
+  await page.locator("#ifc-properties").getByText("TEST-WALL", {exact:true}).waitFor();
+  await page.getByRole("button", {name:"Focus",exact:true}).click();
+  await page.getByRole("button", {name:"Isolate",exact:true}).click();
+  await page.getByRole("button", {name:"Show all",exact:true}).click();
+  await page.getByLabel("Display",{exact:true}).selectOption("scan");
+  assert.equal(await page.locator("#show-model").isChecked(), false);
+  await page.getByLabel("Display",{exact:true}).selectOption("model");
+  assert.equal(await page.locator("#show-scan").isChecked(), false);
+  await page.getByLabel("Display",{exact:true}).selectOption("overlay");
+  for (const preset of ["top", "interior", "isometric"]) await page.getByLabel("Camera",{exact:true}).selectOption(preset);
+  await page.getByLabel("IFC category colours").uncheck();
+  await page.getByLabel("Upper Z cut").check();
+  await page.getByLabel("Project Z (m)").fill("-1");
+  const viewport = page.locator("#viewport");
+  await viewport.scrollIntoViewIfNeeded();
+  const area = await viewport.boundingBox();
+  await page.mouse.click(area.x + area.width/2, area.y + area.height/2);
+  assert.equal(await page.locator("#selection-info").textContent(), "GlobalId: TEST-WALL", "fully clipped surfaces and measurements cannot be picked");
+  await page.getByLabel("Upper Z cut").uncheck();
+  await page.getByLabel("IFC category colours").check();
+  assert.match(await page.locator("#run-info").textContent(), /Run run-smoke.*3 measured samples/);
+  await page.getByLabel("Review notes").fill("f");
+  await page.getByLabel("Review notes").press("f");
+  assert.equal(await page.getByLabel("Review notes").inputValue(), "ff", "F shortcut must preserve editing");
   await page.getByLabel("Review notes").fill('Checked locally, "confirmed".');
   await page.getByLabel("Review state").selectOption("confirmed");
   await page.getByRole("button", { name: "Save finding", exact: true }).click();
   await page.getByRole("button", { name: /TEST-WALL.*confirmed/ }).waitFor();
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Download CSV" }).click();
-  assert.equal((await download).suggestedFilename(), "hemyrso-findings.csv");
+  const downloaded = await download;
+  assert.equal(downloaded.suggestedFilename(), "hemyrso-findings.csv");
   await page.getByRole("button", { name: /TEST-WALL.*confirmed/ }).click();
   await page.getByLabel("Review state").selectOption("dismissed");
   await page.getByRole("button", { name: "Save finding", exact: true }).click();
@@ -428,4 +522,5 @@ try {
   );
 } finally {
   await browser.close();
+  await new Promise(resolve=>fixture.close(resolve));
 }

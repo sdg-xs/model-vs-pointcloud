@@ -1,4 +1,6 @@
 import { createViewer } from "./viewer.js";
+import { createIfcPanel } from "./ifc-panel.js";
+import { createViewControls } from "./view-controls.js";
 
 const $ = (id) => document.getElementById(id);
 const text = (id, value) => {
@@ -31,6 +33,12 @@ try {
     `3D graphics could not start: ${error.message}. Enable WebGL and reopen this page. Project controls remain available.`,
   );
 }
+const ifcPanel = createIfcPanel($("ifc-panel"), viewer, () => currentResults() ? results : null, (guid) => {
+  if (!ready() || isRunning()) return;
+  viewer?.selectGuid(guid);
+  text("selection-info", `GlobalId: ${guid}`);
+});
+const viewControls = createViewControls($("view-controls"), viewer, syncVisibility);
 
 for (const kind of ["source", "target"]) {
   for (const axis of ["X", "Y", "Z"]) {
@@ -116,6 +124,8 @@ function clearResults() {
   renderResults();
 }
 function clearWorkspace() {
+  ifcPanel.dispose();
+  viewControls.reset();
   clearResults();
   geometry = null;
   loadedProject = loadedRevision = undefined;
@@ -228,6 +238,8 @@ async function refresh() {
         loadedRevision = undefined;
         loadedRun = undefined;
         viewer?.load(geometry);
+        ifcPanel.load(project.id, geometry);
+        viewControls.reset(geometry.model.bounds);
         setBounds(geometry.model.bounds);
         text("model-count", number(geometry.model.elements.length));
         text(
@@ -355,6 +367,7 @@ function renderEvidence() {
   }
 }
 function renderResults() {
+  ifcPanel.evidence();
   text("result-count", results ? number(results.sample_count) : "—");
   text(
     "run-caption",
@@ -397,6 +410,7 @@ function renderFindings() {
     });
 }
 function clearResultSelection() {
+  ifcPanel.select();
   selectedSample = null;
   selectedFinding = null;
   viewer?.clearSelection();
@@ -433,6 +447,7 @@ function selectSample(index) {
   const elementIndex = results.element_indices[index],
     element = geometry.model.elements[elementIndex];
   viewer?.selectPoint(results.points[index], elementIndex);
+  ifcPanel.select(element?.guid);
   text("review-title", element?.guid || "Unknown candidate element");
   text(
     "sample-detail",
@@ -461,12 +476,12 @@ function selectFinding(finding) {
   $("review-state").value = finding.state;
   $("review-notes").value = finding.notes || "";
   text("save-status", "");
+  text("selection-info", `GlobalId: ${finding.guid || "unavailable"} · Finding from run ${finding.run_id}`);
   viewer?.selectPoint(
     finding.location,
-    selectedSample === null
-      ? undefined
-      : results.element_indices[selectedSample],
+    geometry.model.elements.findIndex((element) => element.guid === finding.guid),
   );
+  ifcPanel.select(finding.guid);
   updateButtons();
 }
 function renderPairs() {
@@ -506,6 +521,7 @@ function picked(pick) {
       return;
     }
     if (pick.kind === "element") {
+      ifcPanel.select(pick.element.guid);
       text(
         "selection-info",
         `${pick.element.type} · ${pick.element.name || "Unnamed"} · GlobalId: ${pick.element.guid} · [${coords(pick.point)}] m`,
