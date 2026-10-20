@@ -84,5 +84,5 @@ try {
   assert.ok(requests.includes("/web-ifc.wasm"));
   assert.deepEqual(remote,[]);assert.deepEqual(errors,[]);
   assert.equal(createHash("sha256").update(await readFile(source)).digest("hex"),before);
-  console.log(`PASS: actual local web-ifc 0.0.78 worker/WASM, Python-mapped ${expected.type} ${expected.guid}, spatial container ${actual.containerGuid}, property helpers, missing GUID, source SHA256 ${before}`);
+  console.log(`PASS: actual local web-ifc ${JSON.parse(await readFile("node_modules/web-ifc/package.json","utf8")).version} worker/WASM, Python-mapped ${expected.type} ${expected.guid}, spatial container ${actual.containerGuid}, property helpers, missing GUID, source SHA256 ${before}`);
 } finally {await browser.close();await new Promise(resolve=>server.close(resolve));}
