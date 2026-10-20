@@ -48,4 +48,8 @@ The exported sample referenced GUID `2TKReRhhnTdeYpeh0lMeX2`, the matching model
 - Only explicit supported SI project length units are accepted. Display clipping, isolation and LOD leave analysis geometry and sample scope unchanged. GPU preview precision does not define measured coordinates.
 - The retained legacy launcher remains available for migration fallback. No merge, push, public deployment or cloud service provisioning is included.
 
-Detailed local automation outputs/screenshots remain under ignored `.hemyrso/`; original survey files and generated workspace data are not committed. Independent task reviews covered the model, service and UI; the final whole-branch review is recorded separately.
+## Final review correction
+
+The independent whole-branch review found one initialization failure-path leak: errors after Fragments loaded could reject before the caller received a disposable runtime. Commit `097b7a8` retains ownership through complete initialization and shares an idempotent disposer with normal shutdown. A real-browser regression first reproduced one leaked worker, then passed five injected failure stages (geometry IDs, both GUID lookups, local IDs and initial camera fit). It verifies original errors and zero retained workers, canvases, observers and animation frames, followed by successful loading. The full model suite and typecheck passed; production build, native browser suite and actual cached-workshop reopen also passed after the correction.
+
+Detailed local automation outputs/screenshots remain under ignored `.hemyrso/`; original survey files and generated workspace data are not committed. Independent task reviews covered the model, service and UI; see the [whole-branch review](2026-10-20-whole-branch-review.md) for the final decision.
