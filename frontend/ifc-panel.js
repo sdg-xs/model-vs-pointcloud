@@ -82,7 +82,12 @@ export function createIfcPanel(host, viewer, getResults, onSelect) {
     nodes = value.model.elements.map((e) => ({ ...e, depth: 0 })); renderTree();
     status("Reading local IFC structure…");
     const version = generation;
-    worker = new Worker("/ifc-worker.js", { type: "module" });
+    try {
+      worker = new Worker("/ifc-worker.js", { type: "module" });
+    } catch (error) {
+      status(`IFC data unavailable: ${error.message}. Scan review remains available.`);
+      return;
+    }
     worker.onerror = (event) => { if (version === generation) { loaded = false; status(`IFC data unavailable: ${event.message}. Scan review remains available.`); } };
     worker.onmessage = ({ data }) => {
       if (version !== generation || data.project !== project) return;

@@ -25,7 +25,7 @@ async function lifecycleRegressions() {
   };
   const identity = [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
   const project = (id) => ({ id, name: id, status: "ready", alignment: {matrix: identity, revision: 1, confirmed: true, rms_mm: null}, active_run: `run-${id}`, findings: [] });
-  let current = project("A"), failResults = false;
+  let current = project("A"), failResults = false, jobStatus = "ready";
   const geometry = { model: {bounds: [[0,0,0],[1,1,1]], elements: [{type: "IfcWall"}]}, scan: {points: [[0,0,0]], valid_count: 1, bounds: [[0,0,0],[1,1,1]]} };
   const context = vm.createContext({
     document: {getElementById(id) { if (!elements.has(id)) elements.set(id, element()); return elements.get(id); }, createElement: element},
@@ -33,7 +33,7 @@ async function lifecycleRegressions() {
     fetch: async (url) => {
       const path = url.split("/").pop();
       if (path === "results" && failResults) throw Error("simulated result fetch failure");
-      const value = path === "state" ? {project: structuredClone(current), job: {status: "ready"}} : path === "geometry" ? {...geometry, owner: current.id, alignment: current.alignment} : {id: current.active_run, alignment_revision: 1, points: [[0,0,0]], distances_mm: [30], suspect: [true], tolerance_mm: 20, element_indices: [0], sample_count: 1, warnings: []};
+      const value = path === "state" ? {project: structuredClone(current), job: {status: jobStatus}} : path === "geometry" ? {...geometry, owner: current.id, alignment: current.alignment} : {id: current.active_run, alignment_revision: 1, points: [[0,0,0]], distances_mm: [30], suspect: [true], tolerance_mm: 20, element_indices: [0], sample_count: 1, warnings: []};
       return {ok: true, json: async () => value};
     },
   });
@@ -43,6 +43,14 @@ async function lifecycleRegressions() {
   vm.runInContext(source, context);
   await vm.runInContext("refresh()", context);
   vm.runInContext("selectSample(0); pairs.push({source:[0,0,0],target:[0,0,0]}); pendingSource=[1,2,3]", context);
+  const retainedGeometry = graphics.geometry;
+  for (const status of ["running", "failed", "ready"]) {
+    jobStatus = status;
+    await vm.runInContext("refresh()", context);
+    assert.equal(graphics.geometry, retainedGeometry, "comparison jobs retain imported geometry");
+    assert.equal(vm.runInContext("pairs.length", context), 1, "comparison jobs retain control pairs");
+    assert.equal(elements.get("compare").disabled, status === "running", "failed comparisons allow retry");
+  }
   current = project("B");
   failResults = true;
   await assert.rejects(vm.runInContext("refresh()", context), /simulated/);
@@ -137,6 +145,10 @@ async function ifcResponseRegressions() {
   // Even a matching GUID from an old worker cannot replace current properties.
   stale({data:{type:"properties",project:"A",guid:"CURRENT",token,value:{guid:"CURRENT"}}});
   assert.match(elements.get("#ifc-properties").textContent,/Reading IFC properties/);
+  vm.runInContext('panel.dispose()',context);
+  context.Worker = class { constructor() { throw Error("worker unavailable"); } };
+  assert.doesNotThrow(() => vm.runInContext('panel.load("C",geometry)', context), "worker startup failure must not interrupt scan review");
+  assert.match(elements.get("#ifc-status").textContent, /IFC data unavailable.*worker unavailable/);
   vm.runInContext('panel.dispose()',context);
   console.log("PASS: stale IFC worker responses cannot populate a replacement project.");
 }

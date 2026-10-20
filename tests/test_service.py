@@ -82,6 +82,20 @@ def test_import_compare_findings_reopen_and_export(setup):
     assert len(list(csv.DictReader(io.StringIO(client.get('/api/export.csv?include_all=true').text)))) == 1
 
 
+def test_project_readiness_is_independent_of_comparison_job(setup):
+    client, args, app = setup
+    imported(client, args)
+    # Comparison failure does not invalidate the imported geometry. The UI needs
+    # this distinction to retain the viewer and enable another comparison.
+    for job_status in ('ready', 'running', 'failed'):
+        with app.state.store.guard:
+            app.state.store.job = dict(status=job_status, stage='Comparing', error=None)
+        state = client.get('/api/state').json()
+        assert state['project']['status'] == 'ready'
+        assert state['job']['status'] == job_status
+        assert client.get('/api/geometry').status_code == 200
+
+
 def test_stale_sources_invalidated_by_hash(setup):
     client, args, app = setup
     imported(client, args)

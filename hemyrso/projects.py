@@ -145,7 +145,7 @@ class ProjectStore:
         with self.guard:
             project = copy.deepcopy(self.project)
             if project:
-                project = {key: project[key] for key in ('id', 'name', 'output_dir', 'ifc_path', 'e57_path',
+                project = {key: project[key] for key in ('id', 'name', 'status', 'output_dir', 'ifc_path', 'e57_path',
                            'model_summary', 'scan_summary', 'alignment', 'runs', 'active_run', 'findings')}
             return dict(project=project, job=copy.deepcopy(self.job), defaults=dict(
                 ifc_path=str(self.root / 'workshop-scan-bim-viewer/workshop.ifc'),
