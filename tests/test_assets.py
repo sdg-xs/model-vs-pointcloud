@@ -34,7 +34,7 @@ def prepared(project_id):
         sourceUnits=dict(name='metres',metresPerUnit=1), modelToProject=np.eye(4).flatten().tolist(),
         bounds=dict(min=[0,0,0],max=[1,1,0]), elements=[dict(guid='wall-id',type='IfcWall',name='Wall')], warnings=[],
         counts=dict(elements=1,vertices=3,triangles=1,classes={'IfcWall':1}),
-        mesh=dict(positions=dict(byteOffset=0,byteLength=72,count=3),indices=dict(byteOffset=72,byteLength=12,count=3),
+        mesh=dict(positions=dict(byteOffset=0,byteLength=72,count=9),indices=dict(byteOffset=72,byteLength=12,count=3),
             triangleElements=dict(byteOffset=84,byteLength=4,count=1),byteOrder='little-endian',coordinateSystem='project-metres-z-up'),
         artifacts={k:dict(sha256=hashlib.sha256(v).hexdigest(),byteLength=len(v)) for k,v in files.items()})
     return manifest, files
@@ -50,6 +50,16 @@ def upload_model(client, project_id, manifest=None, files=None):
     if manifest is None: manifest,files=prepared(project_id)
     return client.post('/api/model-assets',data=dict(projectId=project_id,manifest=json.dumps(manifest),expected=json.dumps(expected(client))),
         files={k:(k,v,'application/octet-stream') for k,v in files.items()})
+
+
+def test_converter_scalar_xyz_buffer_count(tmp_path):
+    """Match the real TypeScript producer: nine float64 scalars = three vertices."""
+    with TestClient(create_app(root=tmp_path), base_url='http://127.0.0.1:8765') as client:
+        project_id = client.post('/api/workspaces', json={'name': 'Scalar XYZ'}).json()['projectId']
+        manifest, files = prepared(project_id)
+        manifest['mesh']['positions']['count'] = 9
+        response = upload_model(client, project_id, manifest, files)
+        assert response.status_code == 200, response.text
 
 
 @pytest.mark.parametrize('scan_first',[True,False])

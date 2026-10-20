@@ -295,14 +295,15 @@ class AssetStore(ProjectStore):
             data=staged['mesh'][0].read_bytes()
             offset=0
             arrays={}
-            for name,dtype,width in [('positions','<f8',24),('indices','<u4',4),('triangleElements','<u4',4)]:
+            # Counts describe typed-array scalars; XYZ vertex count is separate.
+            for name,dtype,width in [('positions','<f8',8),('indices','<u4',4),('triangleElements','<u4',4)]:
                 layout=mesh[name]
                 count=layout['count']
                 if type(count) is not int or count<=0 or layout['byteOffset']!=offset or layout['byteLength']!=count*width:
                     raise ValueError('Mesh buffer count/offset/length mismatch')
                 if offset+count*width>len(data):
                     raise ValueError('Truncated mesh')
-                arrays[name]=np.frombuffer(data,dtype=dtype,count=count*(3 if name=='positions' else 1),offset=offset).copy()
+                arrays[name]=np.frombuffer(data,dtype=dtype,count=count,offset=offset).copy()
                 offset+=count*width
             if offset!=len(data): raise ValueError('Unexpected mesh bytes')
             vertices=arrays['positions'].reshape(-1,3)

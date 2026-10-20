@@ -45,7 +45,7 @@ The analysis mesh must represent the imported model at full analysis resolution,
 
 - Model identity: `{ projectId, modelVersionId, sourceSha256 }`; an element is identified by `{ modelVersionId, guid }`.
 - `ModelAssetSet`: schema version 1; identity; importer package versions/settings; source units; `modelToProject`; bounds; element table; warnings; artifact SHA-256/size inventory for source IFC, Fragments and analysis mesh.
-- Analysis mesh: flattened, fully placed triangle buffers in project metres: float64 XYZ positions, uint32 triangle indices and uint32 triangle-to-element indices. Metadata records byte lengths/counts; GUIDs live in the element table. No parser-local Express ID is persisted as an element identity.
+- Analysis mesh: flattened, fully placed triangle buffers in project metres: float64 XYZ positions, uint32 triangle indices and uint32 triangle-to-element indices. Each buffer layout count is its scalar typed-array length: position count is three times vertex count, index count is three times triangle count, and triangle-element count equals triangle count. Metadata records byte lengths/counts; GUIDs live in the element table. No parser-local Express ID is persisted as an element identity.
 - `AnalysisRequest`: project/model/scan versions, artifact hashes, confirmed alignment revision/matrix, region, tolerance, voxel size and point cap.
 - Results carry those identities and the exact sampled denominator. A failed job leaves valid imported assets available for retry.
 
