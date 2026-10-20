@@ -1,6 +1,6 @@
 # That Open web workspace design
 
-Status: proposed for review. This document records the user's web-product direction; implementation has not started.
+Status: approved for execution on 2026-10-20. The user directed implementation after reviewing the linked design and plan. Execution follows `docs/superpowers/plans/2026-10-20-thatopen-web-workspace.md`.
 
 ## Product outcome
 

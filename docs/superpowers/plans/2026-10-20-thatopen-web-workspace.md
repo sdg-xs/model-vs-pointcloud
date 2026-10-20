@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-20-thatopen-web-workspace-design.md`.
 
-**Status:** proposed plan; no migration code, dependencies or branch changes made by this planning task.
+**Status:** approved for execution on 2026-10-20. Baseline preserved in `e4541c1`; implementation branch `feat/thatopen-web-workspace`.
 
 ## Global constraints
 
