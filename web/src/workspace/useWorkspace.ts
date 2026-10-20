@@ -11,6 +11,7 @@ import type {
   ModelRuntime,
   ModelSelection,
   ModelAssetSet,
+  NavigationNode,
 } from "../model/contracts";
 import type { Pair } from "./AlignmentPanel";
 import type { ComparisonSettings } from "./ComparisonPanel";
@@ -23,6 +24,7 @@ export function useWorkspace() {
     [runtime, setRuntime] = useState<ModelRuntime | null>(null),
     [selection, setSelection] = useState<ModelSelection | null>(null),
     [properties, setProperties] = useState<unknown>(null),
+    [navigation, setNavigation] = useState<NavigationNode | null>(null),
     [results, setResults] = useState<Results | null>(null),
     [busy, setBusy] = useState(false),
     [status, setStatus] = useState("Ready"),
@@ -157,8 +159,11 @@ export function useWorkspace() {
   };
   const create = (name: string) =>
     void action("Creating project", async () => {
+      const token = generation.current;
       const p = await client.createProject(name);
-      setProjects(await client.listProjects());
+      const list = await client.listProjects();
+      if (!mounted.current || token !== generation.current) return;
+      setProjects(list);
       open(p.projectId);
     });
   const model = (file: File) =>
@@ -219,6 +224,18 @@ export function useWorkspace() {
     setSelection(null);
     setProperties(null);
   }, [assets]);
+  useEffect(() => {
+    setNavigation(null);
+    if (!runtime) return;
+    let active = true;
+    const token = generation.current;
+    void runtime.getNavigation().then((tree) => {
+      if (active && token === generation.current) setNavigation(tree);
+    }).catch((e) => {
+      if (active && token === generation.current) setError(`Model navigation unavailable. ${e.message}`);
+    });
+    return () => { active = false; };
+  }, [runtime]);
   useEffect(() => {
     if (
       !runtime ||
@@ -307,6 +324,7 @@ export function useWorkspace() {
     setRuntime,
     selection,
     properties,
+    navigation,
     results,
     busy: busy || serverBusy,
     uploading:

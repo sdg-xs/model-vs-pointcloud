@@ -227,6 +227,7 @@ export function App() {
               manifest={w.assets?.manifest ?? null}
               selection={w.selection}
               properties={w.properties}
+              navigation={w.navigation}
               onSelect={(guid) => {
                 if (!guid) return;
                 attempt(w.runtime?.select(guid));

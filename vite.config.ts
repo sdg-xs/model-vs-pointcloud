@@ -76,15 +76,13 @@ export default defineConfig({
       "/api": {
         target: "http://127.0.0.1:8765",
         changeOrigin: true,
-        configure(proxy) {
-          proxy.on("proxyReq", (outgoing, request) => {
-            if (
-              ["http://127.0.0.1:5173", "http://localhost:5173"].includes(
-                String(request.headers.origin),
-              )
+        bypass(request) {
+          // Rewrite before proxying: http-proxy skips proxyReq for Expect:100-continue.
+          if (
+            ["http://127.0.0.1:5173", "http://localhost:5173"].includes(
+              String(request.headers.origin),
             )
-              outgoing.setHeader("Origin", "http://127.0.0.1:8765");
-          });
+          ) request.headers.origin = "http://127.0.0.1:8765";
         },
       },
     },

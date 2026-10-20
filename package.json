@@ -11,7 +11,7 @@
     "dev:web": "vite --config vite.config.ts",
     "build:web": "vite build --config vite.config.ts",
     "typecheck": "tsc -p web/tsconfig.json",
-    "test:web": "tsx tests/web-workspace.spec.ts"
+    "test:web": "tsx tests/dev-proxy.spec.ts && tsx tests/web-workspace.spec.ts"
   },
   "dependencies": {
     "@thatopen/components": "3.4.9",

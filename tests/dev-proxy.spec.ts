@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { createServer as createHttpServer, request } from "node:http";
+import { createServer } from "vite";
+const upstream = createHttpServer(async (req, res) => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(Buffer.from(chunk));
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify({ origin: req.headers.origin, body: Buffer.concat(chunks).toString() }));
+});
+await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+const upstreamPort = (upstream.address() as any).port;
+const vite = await createServer({
+  configFile: "vite.config.ts", logLevel: "error",
+  server: { port: 0, proxy: { "/api": { target: `http://127.0.0.1:${upstreamPort}` } } },
+});
+try {
+  await vite.listen();
+  const port = (vite.httpServer!.address() as any).port;
+  for (const method of ["GET", "POST"]) {
+    for (const origin of ["http://127.0.0.1:5173", "http://localhost:5173", "https://foreign.example"]) {
+      const response = await fetch(`http://127.0.0.1:${port}/api/state`, {
+        method, headers: { Origin: origin, "Content-Type": "application/json" },
+        ...(method === "POST" ? { body: '{"proof":"streamed-body"}' } : {}),
+      });
+      const seen = await response.json();
+      assert.equal(seen.origin, origin.startsWith("http://") ? "http://127.0.0.1:8765" : origin, `${method} ${origin}`);
+      if (method === "POST") assert.equal(seen.body, '{"proof":"streamed-body"}');
+    }
+  }
+  for (const origin of ["http://127.0.0.1:5173", "https://foreign.example"]) {
+    const seen: any = await new Promise((resolve, reject) => {
+      const req = request(`http://127.0.0.1:${port}/api/state`, {
+        method: "POST", headers: { Origin: origin, Expect: "100-continue", "Content-Type": "application/json" },
+      }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () => resolve(JSON.parse(Buffer.concat(chunks).toString())));
+      });
+      req.on("error", reject);
+      req.end('{"proof":"expect-continue"}');
+    });
+    assert.equal(seen.origin, origin.startsWith("http://") ? "http://127.0.0.1:8765" : origin, `Expect100 ${origin}`);
+    assert.equal(seen.body, '{"proof":"expect-continue"}');
+  }
+  console.log("PASS real Vite proxy GET/POST trusted-origin translation and foreign-origin preservation");
+} finally {
+  await vite.close();
+  await new Promise<void>((resolve) => upstream.close(() => resolve()));
+}

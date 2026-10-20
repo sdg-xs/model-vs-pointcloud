@@ -1,4 +1,12 @@
 @import "tailwindcss";
+.model-tree, .model-tree ul { list-style: none; margin: 8px 0; padding-left: 10px; }
+.model-tree { padding-left: 0; max-height: 300px; overflow: auto; }
+.tree-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.tree-toggle { flex: 0 0 24px; padding: 2px; min-height: 26px; }
+.tree-select { flex: 1; min-width: 0; text-align: left; border-color: transparent; }
+.tree-select span, .tree-select small { display: block; overflow-wrap: anywhere; }
+.tree-select small { color: var(--muted); font-size: 9px; }
+[role="treeitem"][aria-selected="true"] > .tree-row .tree-select { background: #e8f1ff; border-color: #b0c9ec; }
 @font-face {
   font-family: Poppins;
   src: url("/poppins-400.woff2") format("woff2");

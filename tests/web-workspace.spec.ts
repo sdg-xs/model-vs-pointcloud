@@ -74,6 +74,7 @@ let conversionRequests = 0;
 let rejectConversion = false;
 let exportedAll: boolean | undefined;
 let comparisons = 0;
+let releaseCreation: (() => void) | undefined;
 const job = { status: "idle", stage: "Ready", error: null };
 const state = () => ({ project: active, job });
 const body = async (req: any) => {
@@ -118,10 +119,14 @@ const server = createServer(async (req, res) => {
       const b = JSON.parse((await body(req)).toString());
       active = project("p" + (projects.length + 1), b.name);
       projects.push(active);
+      const created = active;
+      if (b.name === "Delayed creation") {
+        await new Promise<void>((resolve) => { releaseCreation = resolve; });
+      }
       return json({
-        projectId: active.id,
-        name: active.name,
-        status: active.status,
+        projectId: created.id,
+        name: created.name,
+        status: created.status,
       });
     }
     if (path.match(/^\/api\/workspaces\/[^/]+\/open$/)) {
@@ -359,6 +364,24 @@ try {
     .locator(".viewport[data-ready=true] canvas")
     .waitFor({ timeout: 120000 });
   assert.equal(await page.locator(".viewport canvas").count(), 1);
+  const tree = page.getByRole("tree", { name: "IFC spatial hierarchy" });
+  await tree.waitFor();
+  await page.getByLabel("Search model by name, class or GUID").fill("ifcwall");
+  await tree.getByRole("button", { name: "IFCWALL Proof IfcWall", exact: true }).click();
+  await page.locator(".identity").waitFor();
+  assert.equal(await tree.getByText("IFCSLAB", { exact: true }).count(), 0);
+  const wallGuid = active.model_assets.manifest.elements.find((e: any) => e.type === "IFCWALL").guid;
+  await page.getByLabel("Search model by name, class or GUID").fill(wallGuid);
+  await tree.getByRole("button", { name: "IFCWALL Proof IfcWall", exact: true }).waitFor();
+  await page.getByLabel("Search model by name, class or GUID").fill("Proof IfcWall");
+  await tree.getByRole("button", { name: "IFCWALL Proof IfcWall", exact: true }).waitFor();
+  await page.getByLabel("Search model by name, class or GUID").fill("");
+  await tree.getByRole("button", { name: "Collapse Coordinate proof", exact: true }).click();
+  assert.equal(await tree.getByText("IFCWALL", { exact: true }).count(), 0);
+  await tree.getByRole("button", { name: "Expand Coordinate proof", exact: true }).click();
+  await tree.getByRole("button", { name: /IFCPROJECT/ }).click();
+  assert.equal(await page.getByRole("button", { name: "Focus", exact: true }).isDisabled(), true);
+  await page.locator(".properties").filter({ hasText: "IFCPROJECT" }).waitFor();
   await page.getByLabel("Upload site scan").setInputFiles({
     name: "proof.e57",
     mimeType: "application/octet-stream",
@@ -514,6 +537,7 @@ try {
     const w = () => (window as any).workspace;
     const pending: Record<string, (p: unknown) => void> = {};
     w().setRuntime({
+      getNavigation: async () => ({guid: "stub", name: "Stub", type: "IFCPROJECT", renderable: false, children: []}),
       getProperties: (guid: string) =>
         new Promise((resolve) => {
           pending[guid] = resolve;
@@ -544,6 +568,17 @@ try {
   await harness.waitForFunction(
     () => (window as any).workspace.properties?.source === "latest",
   );
+  // A creation response that arrives after an explicit switch must not reopen its project.
+  await harness.evaluate(() => (window as any).workspace.create("Delayed creation"));
+  while (!releaseCreation) await new Promise((resolve) => setTimeout(resolve, 5));
+  await harness.evaluate(() => (window as any).workspace.open("p2"));
+  await harness.waitForFunction(() => (window as any).workspace.state?.project?.id === "p2");
+  const creationResponse = harness.waitForResponse((r) => r.url().endsWith("/api/workspaces") && r.request().method() === "POST");
+  releaseCreation();
+  await creationResponse;
+  await harness.waitForResponse((r) => r.url().endsWith("/api/workspaces") && r.request().method() === "GET");
+  await harness.waitForTimeout(50);
+  assert.equal(await harness.evaluate(() => (window as any).workspace.state?.project?.id), "p2", "delayed creation must preserve the newer explicit project selection");
   assert.deepEqual(errors, []);
   console.log(
     "PASS native production CSP workspace: upload/conversion, real canvas/GUID properties, alignment gate, comparison, display controls, review/export/reopen, cancellation, worker failure, rapid switch, responsive layout",
