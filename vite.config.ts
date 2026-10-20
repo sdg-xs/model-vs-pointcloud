@@ -35,12 +35,17 @@ export default defineConfig({
           fileName: "model-import-worker.js",
           source: result.outputFiles[0].contents,
         });
+        const heatmap=await build({entryPoints:['web/src/heatmap/support-worker.ts'],bundle:true,format:'esm',write:false,target:'es2022'});
+        this.emitFile({type:'asset',fileName:'heatmap-worker.js',source:heatmap.outputFiles[0].contents});
       },
       configureServer(server) {
         server.middlewares.use(async (req, res, next) => {
           const url = req.url?.split("?")[0] ?? "";
           try {
-            if (url === "/model-import-worker.js") {
+            if (url === '/heatmap-worker.js') {
+              const result=await build({entryPoints:['web/src/heatmap/support-worker.ts'],bundle:true,format:'esm',write:false,target:'es2022'});
+              res.setHeader('Content-Type','application/javascript');res.end(result.outputFiles[0].contents);
+            } else if (url === "/model-import-worker.js") {
               const result = await build({
                 entryPoints: ["web/src/model/import-worker.ts"],
                 plugins: [placementPrecisionPlugin()],

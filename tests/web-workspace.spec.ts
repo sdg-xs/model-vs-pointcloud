@@ -216,9 +216,9 @@ const server = createServer(async (req, res) => {
         sample_count: 3,
         tolerance_mm: 20,
         points: [
-          [12, -4, 30],
-          [12, -4, 30.01],
-          [12, -4, 30.04],
+          [1000010, 2000006, 33],
+          [1000010.5, 2000006, 33.01],
+          [1000011, 2000006, 33.04],
         ],
         distances_mm: [0, 10, 40],
         element_indices: [0, 0, 0],
@@ -422,6 +422,56 @@ try {
   );
   await page.locator(".properties").filter({ hasText: "Name" }).waitFor();
   const before = active.active_run;
+  const measured=JSON.stringify(results);
+  assert.equal(await page.getByLabel('Enable heat map').count(),1,'Missing native heat map controls');
+  await page.getByLabel('Enable heat map').check();
+  await page.getByLabel('Heat map direction').selectOption('scan');
+  await page.getByLabel('Colour tolerance (mm)').fill('10');
+  await page.getByLabel('Heat map distance legend').waitFor();
+  const ticks=await page.locator('.heatmap-ticks').evaluate(element=>{
+    const box=element.getBoundingClientRect();
+    return Array.from(element.children).map(child=>{const tick=child.getBoundingClientRect();return (tick.left+tick.width/2-box.left)/box.width;});
+  });
+  assert.ok(Math.abs(ticks[1]-.25)<.01&&Math.abs(ticks[2]-.5)<.01,'Legend labels do not align with colour thresholds');
+  await page.getByRole('button',{name:'Scan',exact:true}).click();
+  await page.waitForTimeout(100);
+  const heatImage=await page.locator('.viewport canvas').screenshot();
+  const coloured=await page.evaluate(async(base64)=>{
+    const image=new Image();image.src='data:image/png;base64,'+base64;await image.decode();
+    const c=document.createElement('canvas');c.width=image.width;c.height=image.height;const ctx=c.getContext('2d')!;ctx.drawImage(image,0,0);
+    const pixels=ctx.getImageData(0,0,c.width,c.height).data;let count=0;
+    for(let i=0;i<pixels.length;i+=4)if(pixels[i+1]>100&&pixels[i+1]>pixels[i+2]*1.1)count++;
+    return count;
+  },heatImage.toString('base64'));
+  assert.ok(coloured>0,'Scan display must contain green/yellow heat points');
+  await page.getByLabel('Heat map direction').selectOption('model');
+  await page.getByText(/surface patches/).waitFor();
+  assert.match(await page.locator('.heatmap-panel').innerText(),/compared scan sample/i);
+  const workerCounts=await page.evaluate(()=>(window as any).__workers);
+  await page.getByLabel('Colour tolerance (mm)').fill('40');
+  assert.deepEqual(await page.evaluate(()=>(window as any).__workers),workerCounts,'Colour edits recomputed support');
+  await page.route('**/heatmap-worker.js',route=>route.abort());
+  await page.getByLabel('Surface spacing (mm)').fill('200');
+  await page.getByText(/Heat map worker failed/).waitFor();
+  const failedCounts=await page.evaluate(()=>(window as any).__workers);
+  assert.equal(failedCounts.created-failedCounts.terminated,workerCounts.created-workerCounts.terminated,'Failed heat map worker leaked');
+  await page.unroute('**/heatmap-worker.js');
+  await page.getByRole('button',{name:'Retry heat map'}).click();
+  await page.getByText(/surface patches/).waitFor();
+  let sawDelayed!:()=>void;
+  const delayed=new Promise<void>(resolve=>{sawDelayed=resolve;});
+  await page.route('**/heatmap-worker.js',async route=>{sawDelayed();await new Promise(r=>setTimeout(r,400));await route.continue().catch(()=>{});});
+  await page.getByLabel('Surface spacing (mm)').fill('300');
+  await delayed;
+  await page.getByLabel('Enable heat map').uncheck();
+  await page.unroute('**/heatmap-worker.js');
+  await page.waitForTimeout(450);
+  assert.equal(await page.getByText(/surface patches/).count(),0,'Cancelled support published');
+  const cancelledCounts=await page.evaluate(()=>(window as any).__workers);
+  assert.equal(cancelledCounts.created-cancelledCounts.terminated,workerCounts.created-workerCounts.terminated,'Cancelled worker leaked');
+  assert.equal(active.active_run,before);
+  assert.equal(JSON.stringify(results),measured);
+  await page.getByLabel('Enable heat map').uncheck();
   await page.getByRole("button", { name: "Model", exact: true }).click();
   await page.getByLabel("Category colours").check();
   await page.getByLabel("Camera preset").selectOption("top");

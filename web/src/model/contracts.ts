@@ -83,6 +83,7 @@ export interface NavigationNode {
   children: NavigationNode[];
 }
 export interface ModelRuntime {
+  setSurfaceHeatmap(data: import('../heatmap/surface-support').SurfaceSupport | null, toleranceMm: number): void;
   getNavigation(): Promise<NavigationNode>;
   select(guid: string): Promise<void>;
   focus(guid: string): Promise<void>;

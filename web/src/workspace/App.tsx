@@ -6,9 +6,12 @@ import { ModelInspector } from "./ModelInspector";
 import { AlignmentPanel } from "./AlignmentPanel";
 import { ComparisonPanel } from "./ComparisonPanel";
 import { FindingsPanel } from "./FindingsPanel";
+import { HeatmapPanel } from './HeatmapPanel';
+import { useHeatmap } from './useHeatmap';
 export function App() {
   const w = useWorkspace();
   const p = w.state?.project;
+  const heatmap=useHeatmap(w.runtime,w.results);
   const [display, setDisplay] = useState("Overlay"),
     [category, setCategory] = useState(false),
     [clip, setClip] = useState(""),
@@ -18,12 +21,12 @@ export function App() {
   useEffect(() => {
     w.runtime?.setDisplay({
       model: display !== "Scan",
-      scan: display !== "Model",
-      results: display === "Overlay",
+      scan: display !== "Model" && !(heatmap.enabled && !!w.results && heatmap.direction === 'scan'),
+      results: heatmap.enabled && heatmap.direction === 'scan' ? display !== 'Model' : display === "Overlay",
     });
     attempt(w.runtime?.setCategoryColors(category));
     attempt(w.runtime?.setClip(clip === "" ? null : Number(clip)));
-  }, [w.runtime, display, category, clip]);
+  }, [w.runtime, display, category, clip, heatmap.enabled, heatmap.direction, w.results]);
   useEffect(() => {
     const fit = (e: KeyboardEvent) => {
       if (
@@ -168,6 +171,7 @@ export function App() {
               <span>PROJECT METRES | Z UP</span>
               <span>Drag to orbit | Scroll to zoom | Click to inspect</span>
             </footer>
+            <HeatmapPanel heatmap={heatmap} results={w.results} onView={setDisplay}/>
             <div className="workflow-tabs">
               {["Review", "Alignment", "Compare"].map((t) => (
                 <button

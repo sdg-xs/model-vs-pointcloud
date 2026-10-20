@@ -695,3 +695,20 @@ details p {
   margin: 3px 0 10px;
   white-space: pre-wrap;
 }
+.heatmap-panel { margin-top: 12px; }
+.heatmap-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.heatmap-heading h2 { margin: 0; }
+.heatmap-controls { display: flex; flex-wrap: wrap; gap: 12px; margin: 12px 0; }
+.heatmap-controls label { flex: 1 1 145px; min-width: 0; }
+.heatmap-controls label:first-child { flex-basis: 230px; }
+.heatmap-controls input, .heatmap-controls select { width: 100%; }
+.heatmap-ramp { height: 12px; border-radius: 5px; background: linear-gradient(to right, rgb(5,97,69), rgb(15,186,128) 25%, rgb(250,204,20) 50%, rgb(240,51,56)); }
+.heatmap-ticks { position: relative; height: 18px; font-size: 9px; margin-top: 4px; }
+.heatmap-ticks span { position: absolute; }
+.heatmap-ticks span:nth-child(1) { left: 0; }
+.heatmap-ticks span:nth-child(2) { left: 25%; transform: translateX(-50%); }
+.heatmap-ticks span:nth-child(3) { left: 50%; transform: translateX(-50%); }
+.heatmap-ticks span:nth-child(4) { right: 0; }
+.heatmap-panel p { font-size: 10px; color: #526581; line-height: 1.6; overflow-wrap: anywhere; }
+.heatmap-scope { border-top: 1px solid var(--border); padding-top: 9px; }
+.heatmap-error { font-size: 11px; color: #a32929; }

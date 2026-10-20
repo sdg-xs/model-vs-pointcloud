@@ -17,6 +17,12 @@ Open **http://127.0.0.1:8765**. Create a project, upload IFC and E57 files in ei
 
 Unchanged models reopen from stored Fragments without reconversion. Conversion, model viewing and analysis geometry use the same That Open pipeline, with source hash, importer/settings identity and project-coordinate metadata. Display clipping/isolation/LOD do not change the measured geometry or denominator. New findings must identify the exact reviewed run.
 
+After comparison, the **Distance heat map** panel appears below the viewport. Choose **Scan → BIM surfaces** for green–yellow–red measured points, or **BIM → compared scan sample** for coloured model-surface patches. The Scan display preset shows the measured heat points without the model; Overlay adds the BIM. The raw scan preview is hidden while the scan heat map is enabled so unmeasured points cannot be mistaken for measured evidence.
+
+**Colour tolerance** changes the legend and colours only: green through that value, yellow at twice it and red at four times it. The panel separately shows the saved comparison tolerance; findings and stored results keep that original tolerance. Disable the heat map to return to the ordinary comparison overlay/category display.
+
+The reverse view measures each model-patch centre against the points in the saved comparison run. It is sampled proximity, **not surface coverage or missing-element detection**. Its default maximum patch edge is 300 mm; finer spacing is available, and the actual value is displayed. Increase **Surface spacing** if the 500,000-patch safety limit is reached. Computation runs in a local browser worker, supports cancellation when controls/projects change, and regenerates on demand after reopening. Clipping, element isolation and GUID picking remain available. No reference-demo distances or percentages are reused.
+
 The tested package set uses Fragments 3.4.8, web-ifc 0.0.77 and Three.js 0.182.0. A narrow build-time placement-precision correction checks the exact upstream source hash; installed packages remain untouched. Its identifier and tessellation settings participate in model identity. See [model-pipeline research](docs/research/thatopen-model-pipeline.md) before upgrades.
 
 The development adapter stores uploads and derived artifacts under `.hemyrso/workspaces`, keeps original sources unchanged, and permits one active project/job. It stages and validates uploads before publication, checks artifact integrity and rejects stale writes. Defaults are 256 MiB per IFC/derived model artifact and 1 GiB per E57 scan. E57 is the supported scan format; IFC source-unit metadata requires an explicit supported SI length unit. Scan processing remains bounded as described below. **20 mm remains a provisional development tolerance**, and suspected deviations require human review.
@@ -32,6 +38,7 @@ Native checks:
 npm.cmd run typecheck
 npm.cmd run build:web
 npm.cmd run test:model
+npm.cmd run test:heatmap
 npm.cmd run test:web
 npx.cmd tsx web/src/api/development-client.test.ts
 ```

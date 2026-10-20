@@ -440,6 +440,45 @@ try {
     "source",
     result.sourceSha256,
   );
+  await page.evaluate(async()=>{
+    const m=await import('/adapter.js');
+    const runtime=await m.loadModel((window as any).proofAssets,document.getElementById('host'));
+    const before=runtime.getAnalysisMesh();
+    const patch=new Float64Array(9);
+    let triangle=0,area=-1;
+    for(let i=0;i<before.indices.length;i+=3) {
+      const p=[0,1,2].map(j=>before.positions.subarray(before.indices[i+j]*3,before.indices[i+j]*3+3));
+      const a=p[1].map((v,k)=>v-p[0][k]),b=p[2].map((v,k)=>v-p[0][k]);
+      const size=Math.hypot(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]);
+      if(size>area){area=size;triangle=i;}
+    }
+    for(let i=0;i<3;i++)patch.set(before.positions.subarray(before.indices[triangle+i]*3,before.indices[triangle+i]*3+3),i*3);
+    const element=before.triangleElements[triangle/3];
+    runtime.setSurfaceHeatmap({positions:patch,distancesMm:new Float64Array([40]),elementIndices:new Uint32Array([element]),spacingM:.15,sampleCount:3},20);
+    await runtime.setClip(null);
+    const {Vector3}=await import('/math.js');
+    const centre=new Vector3((patch[0]+patch[3]+patch[6])/3,(patch[1]+patch[4]+patch[7])/3,(patch[2]+patch[5]+patch[8])/3);
+    const projected=centre.clone().project((window as any).testModelCamera);
+    const canvas=document.querySelector('#host canvas')!;
+    const rect=canvas.getBoundingClientRect();
+    const click=()=>canvas.dispatchEvent(new MouseEvent('click',{clientX:rect.left+(projected.x+1)*rect.width/2,clientY:rect.top+(1-projected.y)*rect.height/2}));
+    const selections:any[]=[];runtime.onSelection(s=>selections.push(s));
+    await runtime.setClip(centre.z-1);click();await new Promise(r=>setTimeout(r,40));
+    if(selections.length)throw Error('Clipped heat map remained pickable');
+    await runtime.setClip(null);
+    runtime.setDisplay({model:false});click();await new Promise(r=>setTimeout(r,40));
+    if(selections.length)throw Error('Hidden heat map remained pickable');
+    runtime.setDisplay({model:true});click();
+    for(let i=0;i<100&&!selections.length;i++)await new Promise(r=>setTimeout(r,10));
+    if(selections[0]?.guid!==before.elements[element].guid)throw Error('Heat map picking lost GUID identity');
+    await runtime.isolate(before.elements[element].guid);
+    await runtime.isolate(null);
+    const after=runtime.getAnalysisMesh();
+    if(before.positions.some((v,i)=>v!==after.positions[i]))throw Error('Heat map changed analysis positions');
+    runtime.setSurfaceHeatmap(null,20);
+    await runtime.dispose();
+  });
+  console.log('PASS surface heatmap GUID picking, clipping/layer visibility and canonical geometry invariance');
   await page.evaluate(async () => {
     const m = await import("/adapter.js");
     const r = await m.loadModel(

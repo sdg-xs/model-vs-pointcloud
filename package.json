@@ -8,6 +8,7 @@
     "test:ui": "node tests/ui-smoke.mjs",
     "test:ifc": "node tests/ifc-data-smoke.mjs",
     "test:model": "tsx tests/model-pipeline.spec.ts",
+    "test:heatmap": "tsx tests/heatmap.spec.ts",
     "dev:web": "vite --config vite.config.ts",
     "build:web": "vite build --config vite.config.ts",
     "typecheck": "tsc -p web/tsconfig.json",

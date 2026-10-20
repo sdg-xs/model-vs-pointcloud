@@ -303,18 +303,6 @@ export function useWorkspace() {
     state?.project?.alignment.confirmed,
     runtime,
   ]);
-  useEffect(() => {
-    if (!runtime || !results) {
-      runtime?.setResults(null);
-      return;
-    }
-    runtime.setResults({
-      positions: new Float32Array(results.points.flat()),
-      colors: new Float32Array(
-        results.suspect.flatMap((s) => (s ? [1, 0.25, 0.2] : [0.1, 0.75, 0.6])),
-      ),
-    });
-  }, [runtime, results]);
   const serverBusy = ["running", "queued"].includes(state?.job.status ?? "");
   return {
     state,

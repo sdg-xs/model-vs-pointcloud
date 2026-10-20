@@ -6,6 +6,7 @@ import {
   importerPackages as packages,
   importerSettings as settings,
 } from "./config";
+import { heatColours } from '../heatmap/colours';
 import type {
   AnalysisMesh,
   ModelManifest,
@@ -252,6 +253,18 @@ export async function loadModel(
   let disposed = false;
   let frame = 0;
   let scan: THREE.Points | undefined, results: THREE.Points | undefined;
+  let surface: THREE.Group | undefined;
+  let isolatedGuid: string | null = null;
+  const disposeSurface = () => {
+    if (!surface) return;
+    surface.removeFromParent();
+    for (const child of surface.children) {
+      const patch = child as THREE.Mesh;
+      patch.geometry.dispose();
+      (patch.material as THREE.Material).dispose();
+    }
+    surface = undefined;
+  };
   const listeners = new Set<(s: ModelSelection) => void>();
   const display = { model: true, scan: true, results: true, pointSize: 0.025 };
   let alignment: number[] = new THREE.Matrix4().toArray();
@@ -268,6 +281,7 @@ export async function loadModel(
     owned.observer?.disconnect();
     owned.removePick?.();
     owned.controls?.dispose();
+    disposeSurface();
     for (const points of [scan, results]) {
       points?.geometry.dispose();
       (points?.material as THREE.Material | undefined)?.dispose();
@@ -458,6 +472,8 @@ export async function loadModel(
           await model.setVisible(undefined, false);
           await model.setVisible([selected], true);
         }
+        isolatedGuid = guid;
+        for (const child of surface?.children ?? []) child.visible = guid === null || child.userData.guid === guid;
         await core.update(true);
       },
       async setClip(z) {
@@ -523,10 +539,52 @@ export async function loadModel(
         results = data ? points(data) : undefined;
         if (results) results.visible = display.results;
       },
+      setSurfaceHeatmap(data, toleranceMm) {
+        ensure();
+        disposeSurface();
+        model.object.visible = display.model;
+        if (!data) return;
+        if (data.positions.length !== data.distancesMm.length * 9 || data.elementIndices.length !== data.distancesMm.length)
+          throw Error('Invalid surface heat map layout');
+        const colours = heatColours(data.distancesMm, toleranceMm, 3);
+        const byElement = new Map<number, number[]>();
+        for (let i=0;i<data.elementIndices.length;i++) {
+          const element=data.elementIndices[i];
+          if (!mesh.elements[element]) throw Error('Unknown surface heat map element');
+          if (!byElement.has(element)) byElement.set(element, []);
+          byElement.get(element)!.push(i);
+        }
+        surface = new THREE.Group();
+        for (const [element, patches] of byElement) {
+          // A local anchor retains useful GPU precision for shifted project coordinates.
+          const anchor = new THREE.Vector3().fromArray(data.positions, patches[0]*9);
+          const p = new Float32Array(patches.length*9), c = new Float32Array(patches.length*9);
+          patches.forEach((patch,i)=>{
+            for(let j=0;j<9;j++)p[i*9+j]=data.positions[patch*9+j]-anchor.getComponent(j%3);
+            c.set(colours.subarray(patch*9,patch*9+9),i*9);
+          });
+          const geometry=new THREE.BufferGeometry();
+          geometry.setAttribute('position',new THREE.BufferAttribute(p,3));
+          geometry.setAttribute('color',new THREE.BufferAttribute(c,3));
+          const material=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,toneMapped:false});
+          const object=new THREE.Mesh(geometry,material);
+          object.position.copy(anchor);
+          object.userData.guid=mesh.elements[element].guid;
+          object.visible=isolatedGuid===null || isolatedGuid===object.userData.guid;
+          surface.add(object);
+        }
+        surface.visible=display.model;
+        scene.add(surface);
+        surface.updateMatrixWorld(true);
+        model.object.visible=false;
+      },
       setDisplay(options) {
         ensure();
         Object.assign(display, options);
-        if (options.model !== undefined) model.object.visible = options.model;
+        if (options.model !== undefined) {
+          model.object.visible = options.model && !surface;
+          if (surface) surface.visible=options.model;
+        }
         if (scan && options.scan !== undefined) scan.visible = options.scan;
         if (results && options.results !== undefined)
           results.visible = options.results;
@@ -596,6 +654,15 @@ export async function loadModel(
     }
     async function pick(event: MouseEvent) {
       if (disposed) return;
+      if (surface) {
+        if (!surface.visible) return;
+        const rect=renderer.domElement.getBoundingClientRect();
+        const raycaster=new THREE.Raycaster();
+        raycaster.setFromCamera(new THREE.Vector2((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1),camera);
+        const hit=raycaster.intersectObjects(surface.children).find(hit=>hit.object.visible && clipping.every(plane=>plane.distanceToPoint(hit.point)>=0));
+        if (hit) await selectGuid(hit.object.userData.guid,hit.point.toArray());
+        return;
+      }
       const result = await model.raycast({
         camera,
         mouse: new THREE.Vector2(event.clientX, event.clientY),
