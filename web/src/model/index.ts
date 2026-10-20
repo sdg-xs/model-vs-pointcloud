@@ -305,6 +305,9 @@ export async function loadModel(
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    // setSize clears the WebGL drawing buffer. Paint immediately even when
+    // animation frames are throttled; the regular update refreshes fragment LOD.
+    renderer.render(scene, camera);
   };
   const observer = new ResizeObserver(resize);
   observer.observe(host);
@@ -422,7 +425,9 @@ export async function loadModel(
               ).applyMatrix4(matrix),
             );
         }
-      await controls.fitToBox(bounds, false);
+      // fitToBox snaps to a cardinal axis, making thin slabs edge-on.
+      // A bounding sphere keeps the user's current viewing direction.
+      await controls.fitToSphere(bounds.getBoundingSphere(new THREE.Sphere()), false);
       await core.update(true);
     },
     async isolate(guid) {

@@ -23,6 +23,11 @@ const bundle = (
     format: "esm",
     platform: "browser",
     target: "es2022",
+    plugins: [{name: "observe-camera-pose", setup(build) {
+      build.onLoad({filter: /[\\/]model[\\/]index\.ts$/}, async ({path}) => ({
+        contents: (await readFile(path, "utf8")).replace("const controls = new CameraControls", "(window as any).testModelCamera = camera; const controls = new CameraControls"), loader: "ts"
+      }));
+    }}],
   })
 ).outputFiles[0].contents;
 const worker = (
@@ -455,6 +460,40 @@ try {
     "fragment/conversion workers leaked",
   );
   console.log("PASS overlay visibility, clip inheritance and worker disposal");
+  await page.evaluate(async () => {
+    const m = await import("/adapter.js");
+    const r = await m.loadModel((window as any).proofAssets, document.getElementById("host"));
+    (window as any).focusRuntime = r;
+    await r.preset("isometric");
+    const camera = (window as any).testModelCamera;
+    const before = camera.quaternion.clone();
+    await r.focus("0000000000000000000002");
+    if (before.angleTo(camera.quaternion) > 1e-6) throw Error("focus snapped planar selection away from chosen camera angle");
+  });
+  const paintedPixels = async () => {
+    const png = await page.locator("canvas").screenshot();
+    return page.evaluate(async (base64) => {
+      const img = new Image(); img.src = "data:image/png;base64," + base64; await img.decode();
+      const canvas = document.createElement("canvas"); canvas.width = img.width; canvas.height = img.height;
+      const ctx = canvas.getContext("2d")!; ctx.drawImage(img, 0, 0);
+      const pixels = ctx.getImageData(0, 0, img.width, img.height).data;
+      let different = 0;
+      for (let i = 0; i < pixels.length; i += 4) if (Math.abs(pixels[i]-pixels[0])+Math.abs(pixels[i+1]-pixels[1])+Math.abs(pixels[i+2]-pixels[2]) > 15) different++;
+      return different;
+    }, png.toString("base64"));
+  };
+  await page.waitForTimeout(200);
+  assert.ok(await paintedPixels() > 1000, "focused model must be visible");
+  await page.evaluate(() => {
+    const nativeFrame = window.requestAnimationFrame.bind(window);
+    (window as any).nativeFrame = nativeFrame;
+    window.requestAnimationFrame = cb => nativeFrame(t => { setTimeout(() => cb(t), 2000); });
+  });
+  await page.waitForTimeout(100);
+  await page.evaluate(() => { const host = document.getElementById("host")!; host.style.width = "390px"; host.style.height = "360px"; host.style.margin = "0"; });
+  assert.ok(await paintedPixels() > 1000, "resized viewport must paint without waiting for next animation frame");
+  await page.evaluate(async () => { window.requestAnimationFrame = (window as any).nativeFrame; await (window as any).focusRuntime.dispose(); });
+  console.log("PASS angle-preserving focus and painted resized viewport");
   if (process.env.MODEL_WORKSHOP === "1") {
     const proof = await page.evaluate(async () => {
       const m = await import("/adapter.js");
