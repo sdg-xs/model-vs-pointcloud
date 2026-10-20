@@ -55,7 +55,7 @@ class AssetStore(ProjectStore):
             return super().state()
         with self.guard:
             project = copy.deepcopy(self.project)
-            for key in ('output_dir', 'ifc_path', 'e57_path', 'sources', 'artifacts', 'asset_registry'):
+            for key in ('output_dir', 'ifc_path', 'e57_path', 'sources', 'artifacts', 'asset_registry', 'derived_artifacts'):
                 project.pop(key, None)
             project['projectId'] = project['id']
             for run in project['runs']:
@@ -86,6 +86,8 @@ class AssetStore(ProjectStore):
                 self.restore_model(project['model_assets'])
             if project['scan_summary']:
                 self.scan = {**project['scan_summary'], **self.read_arrays(project['artifacts']['scan'])}
+            for run in project['runs']:
+                self.read_arrays(run['artifact'])
             self.refresh_readiness()
             self.save()
             return self.state()
@@ -93,6 +95,53 @@ class AssetStore(ProjectStore):
     def active_workspace(self, project_id):
         if not self.project or not self.project.get('workspace') or self.project['id'] != project_id:
             raise ProjectError('Upload belongs to a different active workspace', 409)
+
+    def save_arrays(self, name, data, keys):
+        reference = super().save_arrays(name, data, keys)
+        if self.project.get('workspace'):
+            actual = identity(self.artifact(reference))
+            self.project.setdefault('derived_artifacts', {})[reference] = dict(
+                sha256=actual['sha256'], byteLength=actual['size'],
+                arrays={key:dict(shape=list(np.asarray(data[key]).shape), dtype=str(np.asarray(data[key]).dtype)) for key in keys})
+        return reference
+
+    def read_arrays(self, reference):
+        if not self.project.get('workspace'):
+            return super().read_arrays(reference)
+        try:
+            descriptor = self.project.get('derived_artifacts', {}).get(reference)
+            actual = identity(self.artifact(reference))
+            if not descriptor or actual['sha256'] != descriptor['sha256'] or actual['size'] != descriptor['byteLength']:
+                raise ValueError('Digest or size mismatch')
+            arrays = super().read_arrays(reference)
+            if set(arrays) != set(descriptor['arrays']):
+                raise ValueError('Array inventory mismatch')
+            for key, array in arrays.items():
+                metadata = descriptor['arrays'][key]
+                if list(array.shape) != metadata['shape'] or str(array.dtype) != metadata['dtype'] or not np.isfinite(array).all():
+                    raise ValueError('Array shape, dtype or values mismatch')
+            if reference == self.project['artifacts'].get('scan'):
+                self.validate_scan({**self.project['scan_summary'], **arrays})
+            else:
+                run = next((r for r in self.project['runs'] if r['artifact'] == reference), None)
+                if run:
+                    count = run['sample_count']
+                    if arrays['points'].shape != (count, 3) or any(arrays[k].shape != (count,) for k in ('distances_mm','element_indices','suspect')):
+                        raise ValueError('Run array counts mismatch')
+                    indices = arrays['element_indices']
+                    if indices.dtype.kind not in 'iu' or (indices < 0).any() or (indices >= len(run['elements'])).any():
+                        raise ValueError('Run element index mismatch')
+            return arrays
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise ProjectError('Stored derived artifact integrity check failed', 409) from error
+
+    def validate_scan(self, scan):
+        points = np.asarray(scan['points'])
+        count = scan['sample_count']
+        if type(count) is not int or count <= 0 or points.shape != (count, 3) or points.dtype.kind != 'f' or not np.isfinite(points).all():
+            raise ValueError('Decoded scan point shape/count or values are invalid')
+        if not count <= scan['valid_count'] <= scan['declared_count'] or scan['excluded_count'] != scan['declared_count'] - scan['valid_count']:
+            raise ValueError('Decoded scan counts are inconsistent')
 
     def refresh_readiness(self):
         self.project['status'] = 'ready' if self.model is not None and self.scan is not None else 'awaiting-assets'
@@ -193,6 +242,7 @@ class AssetStore(ProjectStore):
                     self.refresh_readiness()
                     def work(token):
                         scan = self.import_e57(str(path), progress=self.stage)
+                        self.validate_scan(scan)
                         with self.guard:
                             if self.project is not project or self.active_job is not token:
                                 raise ProjectError('Workspace changed during scan decoding', 409)
@@ -200,6 +250,10 @@ class AssetStore(ProjectStore):
                                 raise ProjectError('Scan changed during decoding', 409)
                             self.project['scan_summary'] = {k:v for k,v in scan.items() if k != 'points'}
                             self.project['artifacts']['scan'] = self.save_arrays('scan-' + version, scan, ['points'])
+                            self.project['scan_asset']['decodedGeometry'] = dict(
+                                **copy.deepcopy(self.project['derived_artifacts'][self.project['artifacts']['scan']]),
+                                converter=dict(name='hemyrso E57 decoder', implementation=self.import_e57.__module__+'.'+self.import_e57.__qualname__,
+                                    voxel_m=scan.get('voxel_m'), max_points=scan.get('max_points')))
                             self.scan = scan
                             self.refresh_readiness()
                     result = self.submit('Decoding uploaded E57', work)
@@ -321,6 +375,7 @@ class AssetStore(ProjectStore):
                     references.append(self.project['scan_asset']['artifact'])
                     for descriptor in references:
                         self.validated_artifact(descriptor['artifactId'])
+                    self.read_arrays(self.project['artifacts']['scan'])
                 except (ProjectError,OSError):
                     self.invalidate()
 
@@ -338,8 +393,10 @@ class AssetStore(ProjectStore):
             result['sources']={k:{field:v[field] for field in ('sha256','size')} for k,v in result.get('sources',{}).items()}
             return result
 
-    def finding(self, sample_index, state, notes):
+    def finding(self, sample_index, state, notes, run_id=None):
         with self.guard:
+            if self.project and self.project.get('workspace') and (not run_id or run_id != self.project['active_run']):
+                raise ProjectError('Reviewed run is no longer active; refresh results', 409)
             result=super().finding(sample_index,state,notes)
             if self.project.get('workspace'):
                 result.update(modelVersionId=self.project['model_assets']['manifest']['modelVersionId'],

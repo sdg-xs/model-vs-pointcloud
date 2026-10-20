@@ -219,8 +219,11 @@ def test_run_history_provenance_and_finding_export(tmp_path):
         wait(client)
         result=client.get('/api/results').json()
         assert result['converter']['converter']=='That Open'
+        assert result['artifactHashes']['decodedScan']==result['scanGeometry']['sha256']
+        assert result['scanGeometry']['arrays']['points']['shape']==[2,3]
+        assert result['scanGeometry']['converter']['name']=='hemyrso E57 decoder'
         assert result['artifactHashes']['mesh']==prepared(project_id)[0]['artifacts']['mesh']['sha256']
-        finding=client.post('/api/findings',json=dict(sample_index=0,state='confirmed',notes='check',expected=expected(client)))
+        finding=client.post('/api/findings',json=dict(sample_index=0,state='confirmed',notes='check',run_id=result['id'],expected=expected(client)))
         assert finding.status_code==200,finding.text
         assert finding.json()['modelVersionId']=='model-v1'
         export=client.get('/api/export.csv')
@@ -292,3 +295,89 @@ def test_reopen_cleans_interrupted_staging(tmp_path):
         staged.mkdir();(staged/'partial').write_bytes(b'partial')
         assert client.post('/api/workspaces/'+project_id+'/open').status_code==200
         assert not staged.exists()
+
+def ready_workspace(client):
+    project_id=client.post('/api/workspaces',json={'name':'Reviewed'}).json()['projectId']
+    assert upload_model(client,project_id).status_code==200
+    assert client.post('/api/scan-assets',data=dict(projectId=project_id,expected=json.dumps(expected(client))),files={'file':('x.e57',b'SCAN')}).status_code==200
+    assert wait(client)['job']['status']=='ready'
+    assert client.post('/api/alignment/confirm',json={'expected':expected(client)}).status_code==200
+    return project_id
+
+
+def run_comparison(client,tolerance=20):
+    assert client.post('/api/compare',json={'expected':expected(client),'tolerance_mm':tolerance}).status_code==200
+    assert wait(client)['job']['status']=='ready'
+    return client.get('/api/results').json()
+
+
+def test_findings_require_reviewed_active_run_and_allow_historical_patch(tmp_path):
+    with TestClient(create_app(root=tmp_path,import_e57=scan),base_url='http://127.0.0.1:8765') as client:
+        ready_workspace(client)
+        first=run_comparison(client)
+        body=dict(sample_index=0,state='confirmed',notes='first',expected=expected(client))
+        assert client.post('/api/findings',json=body).status_code==409
+        saved=client.post('/api/findings',json={**body,'run_id':first['id']}).json()
+        second=run_comparison(client,5)
+        assert expected(client)==body['expected']
+        assert first['id']!=second['id']
+        assert client.post('/api/findings',json={**body,'run_id':first['id']}).status_code==409
+        assert client.post('/api/findings',json={**body,'run_id':second['id']}).json()['run_id']==second['id']
+        assert client.request('DELETE','/api/alignment',json={'expected':expected(client)}).status_code==200
+        patched=client.patch('/api/findings/'+saved['id'],json=dict(state='dismissed',notes='history',expected=expected(client)))
+        assert patched.status_code==200
+        assert patched.json()['run_id']==first['id']
+
+
+@pytest.mark.parametrize('phase',['reopen','compare'])
+def test_decoded_scan_tamper_rejected(tmp_path,phase):
+    app=create_app(root=tmp_path,import_e57=scan)
+    with TestClient(app,base_url='http://127.0.0.1:8765') as client:
+        project_id=ready_workspace(client)
+        store=app.state.store
+        np.savez_compressed(store.artifact(store.project['artifacts']['scan']),points=np.array([[.1,.1,9.]]))
+        if phase=='reopen':
+            assert client.post('/api/workspaces/'+project_id+'/open').status_code==409
+        else:
+            client.post('/api/compare',json={'expected':expected(client)})
+            state=wait(client)
+            assert state['job']['status']=='failed'
+            assert state['project']['runs']==[]
+
+
+def test_run_npz_tamper_rejected(tmp_path):
+    app=create_app(root=tmp_path,import_e57=scan)
+    with TestClient(app,base_url='http://127.0.0.1:8765') as client:
+        project_id=ready_workspace(client)
+        result=run_comparison(client)
+        store=app.state.store
+        store.artifact(store.project['runs'][0]['artifact']).write_bytes(b'changed')
+        assert client.get('/api/results',params={'runId':result['id']}).status_code==409
+        assert client.post('/api/workspaces/'+project_id+'/open').status_code==409
+
+@pytest.mark.parametrize('invalid',['shape','count','nonfinite'])
+def test_invalid_decoded_geometry_never_ready(tmp_path,invalid):
+    def decoder(path,progress=None):
+        data=scan(path,progress)
+        if invalid=='shape': data['points']=np.array([.1,.2,.3])
+        if invalid=='count': data['sample_count']=9
+        if invalid=='nonfinite': data['points'][0,0]=np.nan
+        return data
+    with TestClient(create_app(root=tmp_path,import_e57=decoder),base_url='http://127.0.0.1:8765') as client:
+        project_id=client.post('/api/workspaces',json={'name':'Invalid decoded'}).json()['projectId']
+        upload_model(client,project_id)
+        client.post('/api/scan-assets',data=dict(projectId=project_id,expected=json.dumps(expected(client))),files={'file':('x.e57',b'SCAN')})
+        state=wait(client)
+        assert state['job']['status']=='failed'
+        assert state['project']['status']=='awaiting-assets'
+        assert state['project']['scan_summary'] is None
+
+
+def test_restored_scan_metadata_count_checked(tmp_path):
+    app=create_app(root=tmp_path,import_e57=scan)
+    with TestClient(app,base_url='http://127.0.0.1:8765') as client:
+        project_id=ready_workspace(client)
+        store=app.state.store
+        store.project['scan_summary']['sample_count']+=1
+        store.save()
+        assert client.post('/api/workspaces/'+project_id+'/open').status_code==409

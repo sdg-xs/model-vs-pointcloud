@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { DevelopmentClient } from './development-client';
+import * as adapter from './development-client';
 import type { WorkspaceState } from './contracts';
 import type { PreparedModelAssets } from '../model/contracts';
 
@@ -14,6 +15,10 @@ globalThis.fetch=async(input,init={})=>{
  return Response.json({kind:'stored',manifest:{},artifacts:{}});
 };
 try {
+ assert.equal(typeof (adapter as Record<string,unknown>).readArtifact,'function');
+ const artifact=await (adapter as unknown as {readArtifact:(id:string)=>Promise<Blob>}).readArtifact('id /?');
+ assert.equal(artifact instanceof Blob,true);
+ assert.equal(requests.at(-1)!.url,'/api/assets/id%20%2F%3F');
  const client=new DevelopmentClient('/dev');
  await client.getState();
  await client.confirmAlignment(2);
@@ -33,8 +38,8 @@ try {
  await client.compare({tolerance_mm:20});
  const compare=JSON.parse(String(requests.at(-1)!.init.body));assert.equal(compare.tolerance_mm,20);assert.equal(compare.expected.alignmentRevision,2);
  await client.getResults('run 1');assert.match(requests.at(-1)!.url,/runId=run%201/);
- await client.saveFinding({sample_index:0,state:'confirmed',notes:'Check'});
- const finding=requests.find(r=>r.url.endsWith('/findings'))!;assert.equal(JSON.parse(String(finding.init.body)).expected.projectId,'p');
+ await client.saveFinding({sample_index:0,state:'confirmed',notes:'Check',run_id:'reviewed-run'});
+ const finding=requests.find(r=>r.url.endsWith('/findings'))!;assert.equal(JSON.parse(String(finding.init.body)).expected.projectId,'p');assert.equal(JSON.parse(String(finding.init.body)).run_id,'reviewed-run');
  assert.equal(await (await client.exportFindings(true)).text(),'csv');
  globalThis.fetch=async()=>Response.json({detail:'Stale version'},{status:409});
  await assert.rejects(()=>client.compare({}),/Stale version/);

@@ -334,7 +334,8 @@ class ProjectStore:
                         modelVersionId=(project.get('model_assets') or {}).get('manifest', {}).get('modelVersionId'),
                         scanVersionId=(project.get('scan_asset') or {}).get('scanVersionId'),
                         artifactHashes={**{k:v['sha256'] for k,v in (project.get('model_assets') or {}).get('artifacts',{}).items()},
-                            **({'scan':sources['e57']['sha256']} if project.get('workspace') else {})},
+                            **({'scan':sources['e57']['sha256'], 'decodedScan':project['scan_asset']['decodedGeometry']['sha256']} if project.get('workspace') else {})},
+                        scanGeometry=copy.deepcopy((project.get('scan_asset') or {}).get('decodedGeometry')),
                         elements=copy.deepcopy(model['elements']),
                         artifact=self.save_arrays('run-' + run_id, result, array_keys), status='ready')
                     self.project['runs'].append(summary)

@@ -35,7 +35,12 @@ export class DevelopmentClient implements ProjectClient {
  async confirmAlignment(revision:number):Promise<Alignment> {const expected=await this.versions();if(expected.alignmentRevision!==revision) throw new Error('Alignment changed; refresh state');return this.alignment('/api/alignment/confirm',{});}
  async compare(request:ComparisonRequest):Promise<{job:Job}> {return this.request('/api/compare',this.json({...request,expected:await this.versions()}));}
  getResults(runId?:string):Promise<Results> {return this.request('/api/results'+(runId?'?runId='+encodeURIComponent(runId):''));}
- async saveFinding(finding:Finding):Promise<Finding> {const body={state:finding.state,notes:finding.notes,expected:await this.versions()};const result=await this.request<Finding>(finding.id?'/api/findings/'+encodeURIComponent(finding.id):'/api/findings',this.json(finding.id?body:{...body,sample_index:finding.sample_index},finding.id?'PATCH':'POST'));await this.getState();return result;}
+ async saveFinding(finding:Finding):Promise<Finding> {const body={state:finding.state,notes:finding.notes,expected:await this.versions()};const result=await this.request<Finding>(finding.id?'/api/findings/'+encodeURIComponent(finding.id):'/api/findings',this.json(finding.id?body:{...body,sample_index:finding.sample_index,run_id:finding.run_id},finding.id?'PATCH':'POST'));await this.getState();return result;}
  async exportFindings(includeAll:boolean):Promise<Blob> {const response=await fetch(this.base+'/api/export.csv?include_all='+includeAll);if(!response.ok)throw new Error('Export failed');return response.blob();}
 }
 export const developmentClient=new DevelopmentClient();
+export async function readArtifact(artifactId:string):Promise<Blob> {
+ const response=await fetch('/api/assets/'+encodeURIComponent(artifactId));
+ if(!response.ok) throw new Error('Artifact read failed');
+ return response.blob();
+}

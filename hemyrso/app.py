@@ -59,6 +59,7 @@ class Review(Versioned):
 
 class Finding(Review):
     sample_index: int = Field(ge=0, strict=True)
+    run_id: str | None = None
 
 
 def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load_e57, static_directory=None):
