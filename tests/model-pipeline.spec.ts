@@ -25,7 +25,7 @@ const bundle = (
     target: "es2022",
     plugins: [{name: "observe-camera-pose", setup(build) {
       build.onLoad({filter: /[\\/]model[\\/]index\.ts$/}, async ({path}) => ({
-        contents: (await readFile(path, "utf8")).replace("const controls = new CameraControls", "(window as any).testModelCamera = camera; const controls = new CameraControls"), loader: "ts"
+        contents: (await readFile(path, "utf8")).replace("const clock = new THREE.Clock();", "(window as any).testModelCamera = camera; const clock = new THREE.Clock();").replace("model.object.applyMatrix4(projectMatrix);", "(window as any).testModelInitialization?.({ model, core, controls }); model.object.applyMatrix4(projectMatrix);"), loader: "ts"
       }));
     }}],
   })
@@ -135,7 +135,35 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage();
   await page.addInitScript(
-    "window.liveWorkers=new Set();const RealWorker=window.Worker;window.Worker=class extends RealWorker{constructor(...args){super(...args);window.liveWorkers.add(this)}terminate(){window.liveWorkers.delete(this);return super.terminate()}}",
+    () => {
+      window.liveWorkers = new Set();
+      const RealWorker = window.Worker;
+      window.Worker = class extends RealWorker {
+        constructor(...args) { super(...args); window.liveWorkers.add(this); }
+        terminate() { window.liveWorkers.delete(this); return super.terminate(); }
+      };
+      (window as any).liveModelObservers = new Set();
+      const RealResizeObserver = window.ResizeObserver;
+      window.ResizeObserver = class extends RealResizeObserver {
+        observe(...args) { (window as any).liveModelObservers.add(this); return super.observe(...args); }
+        disconnect() { (window as any).liveModelObservers.delete(this); return super.disconnect(); }
+      };
+      (window as any).liveModelFrames = new Set();
+      const request = window.requestAnimationFrame.bind(window);
+      const cancel = window.cancelAnimationFrame.bind(window);
+      window.requestAnimationFrame = (callback) => {
+        const frame = request((time) => {
+          (window as any).liveModelFrames.delete(frame);
+          callback(time);
+        });
+        (window as any).liveModelFrames.add(frame);
+        return frame;
+      };
+      window.cancelAnimationFrame = (frame) => {
+        (window as any).liveModelFrames.delete(frame);
+        cancel(frame);
+      };
+    },
   );
   page.on("console", (m) => console.log("browser", m.type(), m.text()));
   page.on("pageerror", (e) => console.error(e));
@@ -494,6 +522,59 @@ try {
   assert.ok(await paintedPixels() > 1000, "resized viewport must paint without waiting for next animation frame");
   await page.evaluate(async () => { window.requestAnimationFrame = (window as any).nativeFrame; await (window as any).focusRuntime.dispose(); });
   console.log("PASS angle-preserving focus and painted resized viewport");
+  const failedInitializations = await page.evaluate(async () => {
+    const m = await import("/adapter.js");
+    const stages = [
+      ["getItemsIdsWithGeometry", 1],
+      ["getGuidsByLocalIds", 1],
+      ["getLocalIds", 1],
+      ["getGuidsByLocalIds", 2],
+      ["setLookAt", 1],
+    ] as const;
+    const outcomes = [];
+    for (const [method, failureCall] of stages) {
+      const workersBefore = window.liveWorkers.size;
+      const canvasesBefore = document.querySelectorAll("canvas").length;
+      const observersBefore = (window as any).liveModelObservers.size;
+      const framesBefore = (window as any).liveModelFrames.size;
+      const failure = new Error(`injected initialization failure: ${method}/${failureCall}`);
+      (window as any).testModelInitialization = ({ model, controls }) => {
+        const target = method === "setLookAt" ? controls : model;
+        const original = target[method].bind(target);
+        let calls = 0;
+        target[method] = async (...args) => {
+          if (++calls === failureCall) throw failure;
+          return original(...args);
+        };
+      };
+      let originalFailure = false;
+      try {
+        const runtime = await m.loadModel((window as any).proofAssets, document.getElementById("host"));
+        await runtime.dispose();
+      } catch (error) {
+        originalFailure = error === failure;
+      } finally {
+        delete (window as any).testModelInitialization;
+      }
+      outcomes.push({
+        stage: `${method}/${failureCall}`,
+        originalFailure,
+        workers: window.liveWorkers.size - workersBefore,
+        canvases: document.querySelectorAll("canvas").length - canvasesBefore,
+        observers: (window as any).liveModelObservers.size - observersBefore,
+        frames: (window as any).liveModelFrames.size - framesBefore,
+      });
+    }
+    return outcomes;
+  });
+  for (const outcome of failedInitializations) {
+    assert.equal(outcome.originalFailure, true, `${outcome.stage}: preserve initialization error`);
+    assert.equal(outcome.workers, 0, `${outcome.stage}: failed initialization leaked workers`);
+    assert.equal(outcome.canvases, 0, `${outcome.stage}: failed initialization leaked canvas`);
+    assert.equal(outcome.observers, 0, `${outcome.stage}: failed initialization leaked resize observer`);
+    assert.equal(outcome.frames, 0, `${outcome.stage}: failed initialization leaked animation frame`);
+  }
+  console.log("PASS failed model initialization releases workers and canvas for all post-load queries and initial fit");
   if (process.env.MODEL_WORKSHOP === "1") {
     const proof = await page.evaluate(async () => {
       const m = await import("/adapter.js");

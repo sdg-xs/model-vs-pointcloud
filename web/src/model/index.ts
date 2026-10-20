@@ -255,24 +255,51 @@ export async function loadModel(
   const listeners = new Set<(s: ModelSelection) => void>();
   const display = { model: true, scan: true, results: true, pointSize: 0.025 };
   let alignment: number[] = new THREE.Matrix4().toArray();
-  CameraControls.install({ THREE });
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color("#16202b");
-  scene.add(new THREE.AmbientLight(0xffffff, 2));
-  const light = new THREE.DirectionalLight(0xffffff, 3);
-  light.position.set(5, 4, 10);
-  scene.add(light);
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.localClippingEnabled = true;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-  host.append(renderer.domElement);
-  const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1e9);
-  camera.up.set(0, 0, 1);
-  const controls = new CameraControls(camera, renderer.domElement);
-  const clock = new THREE.Clock();
-  const clipping: THREE.Plane[] = [];
-  let model: Awaited<ReturnType<FragmentsModels["load"]>>;
+  const owned: {
+    renderer?: THREE.WebGLRenderer;
+    controls?: CameraControls;
+    observer?: ResizeObserver;
+    removePick?: () => void;
+  } = {};
+  const dispose = async () => {
+    if (disposed) return;
+    disposed = true;
+    cancelAnimationFrame(frame);
+    owned.observer?.disconnect();
+    owned.removePick?.();
+    owned.controls?.dispose();
+    for (const points of [scan, results]) {
+      points?.geometry.dispose();
+      (points?.material as THREE.Material | undefined)?.dispose();
+    }
+    try {
+      await core.dispose();
+    } finally {
+      owned.renderer?.dispose();
+      owned.renderer?.forceContextLoss();
+      owned.renderer?.domElement.remove();
+      listeners.clear();
+    }
+  };
+  // Initialization owns every resource until the complete runtime is returned.
   try {
+    CameraControls.install({ THREE });
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#16202b");
+    scene.add(new THREE.AmbientLight(0xffffff, 2));
+    const light = new THREE.DirectionalLight(0xffffff, 3);
+    light.position.set(5, 4, 10);
+    scene.add(light);
+    const renderer = owned.renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.localClippingEnabled = true;
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    host.append(renderer.domElement);
+    const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1e9);
+    camera.up.set(0, 0, 1);
+    const controls = owned.controls = new CameraControls(camera, renderer.domElement);
+    const clock = new THREE.Clock();
+    const clipping: THREE.Plane[] = [];
+    let model: Awaited<ReturnType<FragmentsModels["load"]>>;
     model = await core.load(await frag.arrayBuffer(), {
       modelId: assets.manifest.modelVersionId,
       camera,
@@ -281,325 +308,309 @@ export async function loadModel(
     model.object.applyMatrix4(projectMatrix);
     scene.add(model.object);
     await core.update(true);
-  } catch (e) {
-    controls.dispose();
-    renderer.dispose();
-    renderer.domElement.remove();
-    await core.dispose();
-    throw e;
-  }
-  const ids = await model.getItemsIdsWithGeometry();
-  const guids = await model.getGuidsByLocalIds(ids);
-  const allIds = await model.getLocalIds();
-  const allGuids = await model.getGuidsByLocalIds(allIds);
-  const idByGuid = new Map(allGuids.flatMap((g, i) => g ? [[g, allIds[i]] as const] : []));
-  const renderedIds = new Set(ids);
-  const min = new THREE.Vector3().fromArray(assets.manifest.bounds.min),
-    max = new THREE.Vector3().fromArray(assets.manifest.bounds.max);
-  const box = new THREE.Box3(min, max);
-  const center = box.getCenter(new THREE.Vector3()),
-    radius = Math.max(box.getSize(new THREE.Vector3()).length(), 1);
-  const resize = () => {
-    const w = Math.max(host.clientWidth, 1),
-      h = Math.max(host.clientHeight, 1);
-    renderer.setSize(w, h);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    // setSize clears the WebGL drawing buffer. Paint immediately even when
-    // animation frames are throttled; the regular update refreshes fragment LOD.
-    renderer.render(scene, camera);
-  };
-  const observer = new ResizeObserver(resize);
-  observer.observe(host);
-  resize();
-  const ensure = () => {
-    if (disposed) throw Error("Model runtime disposed");
-  };
-  const local = (guid: string) => {
-    const id = idByGuid.get(guid);
-    if (id === undefined) throw Error("Unknown IFC GUID: " + guid);
-    return id;
-  };
-  const rendered = (guid: string) => {
-    const id = local(guid);
-    if (!renderedIds.has(id)) throw Error("IFC element has no renderable geometry: " + guid);
-    return id;
-  };
-  async function fit() {
-    ensure();
-    await controls.setLookAt(
-      center.x + radius,
-      center.y - radius,
-      center.z + radius,
-      center.x,
-      center.y,
-      center.z,
-      false,
-    );
-    await core.update(true);
-  }
-  const tick = () => {
-    if (disposed) return;
-    controls.update(clock.getDelta());
-    void core.update();
-    renderer.render(scene, camera);
-    frame = requestAnimationFrame(tick);
-  };
-  tick();
-  await fit();
-  const disposePoints = (points?: THREE.Points) => {
-    if (!points) return;
-    scene.remove(points);
-    points.geometry.dispose();
-    (points.material as THREE.Material).dispose();
-  };
-  const points = (data: {
-    positions: Float32Array | Float64Array;
-    colors?: Float32Array;
-  }) => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute(
-      "position",
-      new THREE.BufferAttribute(new Float32Array(data.positions), 3),
-    );
-    if (data.colors)
-      g.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
-    const p = new THREE.Points(
-      g,
-      new THREE.PointsMaterial({
-        size: display.pointSize,
-        color: data.colors ? 0xffffff : 0x6ad4e0,
-        vertexColors: !!data.colors,
-      }),
-    );
-    scene.add(p);
-    return p;
-  };
-  const runtime: ModelRuntime = {
-    async getNavigation() {
+    const ids = await model.getItemsIdsWithGeometry();
+    const guids = await model.getGuidsByLocalIds(ids);
+    const allIds = await model.getLocalIds();
+    const allGuids = await model.getGuidsByLocalIds(allIds);
+    const idByGuid = new Map(allGuids.flatMap((g, i) => g ? [[g, allIds[i]] as const] : []));
+    const renderedIds = new Set(ids);
+    const min = new THREE.Vector3().fromArray(assets.manifest.bounds.min),
+      max = new THREE.Vector3().fromArray(assets.manifest.bounds.max);
+    const box = new THREE.Box3(min, max);
+    const center = box.getCenter(new THREE.Vector3()),
+      radius = Math.max(box.getSize(new THREE.Vector3()).length(), 1);
+    const resize = () => {
+      const w = Math.max(host.clientWidth, 1),
+        h = Math.max(host.clientHeight, 1);
+      renderer.setSize(w, h);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      // setSize clears the WebGL drawing buffer. Paint immediately even when
+      // animation frames are throttled; the regular update refreshes fragment LOD.
+      renderer.render(scene, camera);
+    };
+    const observer = owned.observer = new ResizeObserver(resize);
+    observer.observe(host);
+    resize();
+    const ensure = () => {
+      if (disposed) throw Error("Model runtime disposed");
+    };
+    const local = (guid: string) => {
+      const id = idByGuid.get(guid);
+      if (id === undefined) throw Error("Unknown IFC GUID: " + guid);
+      return id;
+    };
+    const rendered = (guid: string) => {
+      const id = local(guid);
+      if (!renderedIds.has(id)) throw Error("IFC element has no renderable geometry: " + guid);
+      return id;
+    };
+    async function fit() {
       ensure();
-      const structure = await model.getSpatialStructure();
-      const data = await model.getItemsData(allIds, { attributesDefault: true });
-      const properties = new Map(allIds.map((id, i) => [id, data[i]]));
-      const guidById = new Map(allIds.map((id, i) => [id, allGuids[i]]));
-      const included = new Set<string>();
-      const node = (item: {localId: number | null; category: string | null; children?: any[]}): NavigationNode[] => {
-        const children = (item.children ?? []).flatMap(node);
-        const guid = item.localId === null ? null : guidById.get(item.localId);
-        if (!guid) return children;
-        included.add(guid);
-        const attrs: any = properties.get(item.localId!);
-        return [{ guid, name: String(attrs?.Name?.value ?? ""), type: String(attrs?._category?.value ?? attrs?._category ?? item.category ?? "UNKNOWN"), renderable: renderedIds.has(item.localId!), children }];
-      };
-      const roots = node(structure);
-      if (roots.length !== 1) throw Error("Expected one IFC project navigation root");
-      // IFC permits represented entities without a spatial containment relationship.
-      // Retain their real GUIDs in navigation without inventing containment metadata.
-      for (let i = 0; i < ids.length; i++) {
-        if (guids[i] && !included.has(guids[i]!)) roots[0].children.push(...node({localId: ids[i], category: null}));
-      }
-      ensure();
-      return roots[0];
-    },
-    async select(guid) {
-      await selectGuid(guid);
-    },
-    async focus(guid) {
-      ensure();
-      const geometry = await model.getItemsGeometry(
-        [rendered(guid)],
-        0 /* CurrentLod.GEOMETRY */,
-      );
-      const bounds = new THREE.Box3();
-      for (const g of geometry[0])
-        if (g.positions) {
-          const matrix = projectMatrix
-            .clone()
-            .multiply(new THREE.Matrix4().copy(g.transform));
-          for (let i = 0; i < g.positions.length; i += 3)
-            bounds.expandByPoint(
-              new THREE.Vector3(
-                g.positions[i],
-                g.positions[i + 1],
-                g.positions[i + 2],
-              ).applyMatrix4(matrix),
-            );
-        }
-      // fitToBox snaps to a cardinal axis, making thin slabs edge-on.
-      // A bounding sphere keeps the user's current viewing direction.
-      await controls.fitToSphere(bounds.getBoundingSphere(new THREE.Sphere()), false);
-      await core.update(true);
-    },
-    async isolate(guid) {
-      ensure();
-      const selected = guid === null ? null : rendered(guid);
-      await model.resetVisible();
-      if (selected !== null) {
-        await model.setVisible(undefined, false);
-        await model.setVisible([selected], true);
-      }
-      await core.update(true);
-    },
-    async setClip(z) {
-      ensure();
-      clipping.splice(
-        0,
-        clipping.length,
-        ...(z === null
-          ? []
-          : [new THREE.Plane(new THREE.Vector3(0, 0, -1), z)]),
-      );
-      renderer.clippingPlanes = clipping;
-      await core.update(true);
-    },
-    getAnalysisMesh() {
-      ensure();
-      return {
-        positions: mesh.positions.slice(),
-        indices: mesh.indices.slice(),
-        triangleElements: mesh.triangleElements.slice(),
-        elements: mesh.elements.map((x) => ({ ...x })),
-      };
-    },
-    async dispose() {
-      if (disposed) return;
-      disposed = true;
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-      renderer.domElement.removeEventListener("click", pick);
-      controls.dispose();
-      disposePoints(scan);
-      disposePoints(results);
-      await core.dispose();
-      renderer.dispose();
-      renderer.forceContextLoss();
-      renderer.domElement.remove();
-      listeners.clear();
-    },
-    onSelection(callback) {
-      ensure();
-      listeners.add(callback);
-      return () => listeners.delete(callback);
-    },
-    async getProperties(guid) {
-      ensure();
-      return (
-        await model.getItemsData([local(guid)], {
-          attributesDefault: true,
-          relationsDefault: { attributes: true, relations: false },
-        })
-      )[0];
-    },
-    setScan(data) {
-      ensure();
-      disposePoints(scan);
-      scan = data ? points(data) : undefined;
-      if (scan) scan.visible = display.scan;
-      if (scan) {
-        scan.matrix.fromArray(data?.matrix ?? alignment);
-        scan.matrixAutoUpdate = false;
-      }
-    },
-    setAlignment(matrix) {
-      ensure();
-      if (matrix.length !== 16 || !matrix.every(Number.isFinite))
-        throw Error("Alignment requires finite column-major 4x4 matrix");
-      alignment = matrix.slice();
-      if (scan) {
-        scan.matrix.fromArray(matrix);
-        scan.matrixAutoUpdate = false;
-        scan.updateMatrixWorld(true);
-      }
-    },
-    setResults(data) {
-      ensure();
-      disposePoints(results);
-      results = data ? points(data) : undefined;
-      if (results) results.visible = display.results;
-    },
-    setDisplay(options) {
-      ensure();
-      Object.assign(display, options);
-      if (options.model !== undefined) model.object.visible = options.model;
-      if (scan && options.scan !== undefined) scan.visible = options.scan;
-      if (results && options.results !== undefined)
-        results.visible = options.results;
-      for (const p of [scan, results])
-        if (p && options.pointSize)
-          (p.material as THREE.PointsMaterial).size = options.pointSize;
-    },
-    async preset(view) {
-      ensure();
-      const direction =
-        view === "top"
-          ? new THREE.Vector3(0, -0.001, 1)
-          : view === "front"
-            ? new THREE.Vector3(0, -1, 0)
-            : view === "side"
-              ? new THREE.Vector3(1, 0, 0)
-              : view === "interior"
-                ? new THREE.Vector3(0.1, -0.1, 0.05)
-                : new THREE.Vector3(1, -1, 1);
-      const eye = center.clone().addScaledVector(direction, radius);
       await controls.setLookAt(
-        eye.x,
-        eye.y,
-        eye.z,
+        center.x + radius,
+        center.y - radius,
+        center.z + radius,
         center.x,
         center.y,
         center.z,
         false,
       );
       await core.update(true);
-    },
-    async setCategoryColors(enabled) {
-      ensure();
-      await model.resetColor(undefined);
-      if (enabled) {
-        const colors = ["#aec6cf", "#f1c27d", "#b7c9a8", "#c9b1dd"];
-        let n = 0;
-        for (const type of Object.keys(assets.manifest.counts.classes)) {
-          const selected = mesh.elements
-            .filter((e) => e.type === type)
-            .map((e) => local(e.guid));
-          await model.setColor(
-            selected,
-            new THREE.Color(colors[n++ % colors.length]),
-          );
-        }
-      }
-      await core.update(true);
-    },
-    fit,
-  };
-  async function selectGuid(guid: string, point?: number[]) {
-    ensure();
-    const id = local(guid);
-    await model.resetColor(undefined);
-    if (renderedIds.has(id)) await model.setColor([id], new THREE.Color("#ffb03b"));
-    if (disposed) return;
-    listeners.forEach((cb) =>
-      cb({
-        projectId: assets.manifest.projectId,
-        modelVersionId: assets.manifest.modelVersionId,
-        guid,
-        point,
-      }),
-    );
-    await core.update(true);
-  }
-  async function pick(event: MouseEvent) {
-    if (disposed) return;
-    const result = await model.raycast({
-      camera,
-      mouse: new THREE.Vector2(event.clientX, event.clientY),
-      dom: renderer.domElement,
-    });
-    if (result && !disposed) {
-      const guid = guids[ids.indexOf(result.localId)];
-      if (guid) await selectGuid(guid, result.point.toArray());
     }
+    const tick = () => {
+      if (disposed) return;
+      controls.update(clock.getDelta());
+      void core.update();
+      renderer.render(scene, camera);
+      frame = requestAnimationFrame(tick);
+    };
+    tick();
+    await fit();
+    const disposePoints = (points?: THREE.Points) => {
+      if (!points) return;
+      scene.remove(points);
+      points.geometry.dispose();
+      (points.material as THREE.Material).dispose();
+    };
+    const points = (data: {
+      positions: Float32Array | Float64Array;
+      colors?: Float32Array;
+    }) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute(
+        "position",
+        new THREE.BufferAttribute(new Float32Array(data.positions), 3),
+      );
+      if (data.colors)
+        g.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
+      const p = new THREE.Points(
+        g,
+        new THREE.PointsMaterial({
+          size: display.pointSize,
+          color: data.colors ? 0xffffff : 0x6ad4e0,
+          vertexColors: !!data.colors,
+        }),
+      );
+      scene.add(p);
+      return p;
+    };
+    const runtime: ModelRuntime = {
+      async getNavigation() {
+        ensure();
+        const structure = await model.getSpatialStructure();
+        const data = await model.getItemsData(allIds, { attributesDefault: true });
+        const properties = new Map(allIds.map((id, i) => [id, data[i]]));
+        const guidById = new Map(allIds.map((id, i) => [id, allGuids[i]]));
+        const included = new Set<string>();
+        const node = (item: {localId: number | null; category: string | null; children?: any[]}): NavigationNode[] => {
+          const children = (item.children ?? []).flatMap(node);
+          const guid = item.localId === null ? null : guidById.get(item.localId);
+          if (!guid) return children;
+          included.add(guid);
+          const attrs: any = properties.get(item.localId!);
+          return [{ guid, name: String(attrs?.Name?.value ?? ""), type: String(attrs?._category?.value ?? attrs?._category ?? item.category ?? "UNKNOWN"), renderable: renderedIds.has(item.localId!), children }];
+        };
+        const roots = node(structure);
+        if (roots.length !== 1) throw Error("Expected one IFC project navigation root");
+        // IFC permits represented entities without a spatial containment relationship.
+        // Retain their real GUIDs in navigation without inventing containment metadata.
+        for (let i = 0; i < ids.length; i++) {
+          if (guids[i] && !included.has(guids[i]!)) roots[0].children.push(...node({localId: ids[i], category: null}));
+        }
+        ensure();
+        return roots[0];
+      },
+      async select(guid) {
+        await selectGuid(guid);
+      },
+      async focus(guid) {
+        ensure();
+        const geometry = await model.getItemsGeometry(
+          [rendered(guid)],
+          0 /* CurrentLod.GEOMETRY */,
+        );
+        const bounds = new THREE.Box3();
+        for (const g of geometry[0])
+          if (g.positions) {
+            const matrix = projectMatrix
+              .clone()
+              .multiply(new THREE.Matrix4().copy(g.transform));
+            for (let i = 0; i < g.positions.length; i += 3)
+              bounds.expandByPoint(
+                new THREE.Vector3(
+                  g.positions[i],
+                  g.positions[i + 1],
+                  g.positions[i + 2],
+                ).applyMatrix4(matrix),
+              );
+          }
+        // fitToBox snaps to a cardinal axis, making thin slabs edge-on.
+        // A bounding sphere keeps the user's current viewing direction.
+        await controls.fitToSphere(bounds.getBoundingSphere(new THREE.Sphere()), false);
+        await core.update(true);
+      },
+      async isolate(guid) {
+        ensure();
+        const selected = guid === null ? null : rendered(guid);
+        await model.resetVisible();
+        if (selected !== null) {
+          await model.setVisible(undefined, false);
+          await model.setVisible([selected], true);
+        }
+        await core.update(true);
+      },
+      async setClip(z) {
+        ensure();
+        clipping.splice(
+          0,
+          clipping.length,
+          ...(z === null
+            ? []
+            : [new THREE.Plane(new THREE.Vector3(0, 0, -1), z)]),
+        );
+        renderer.clippingPlanes = clipping;
+        await core.update(true);
+      },
+      getAnalysisMesh() {
+        ensure();
+        return {
+          positions: mesh.positions.slice(),
+          indices: mesh.indices.slice(),
+          triangleElements: mesh.triangleElements.slice(),
+          elements: mesh.elements.map((x) => ({ ...x })),
+        };
+      },
+      dispose,
+      onSelection(callback) {
+        ensure();
+        listeners.add(callback);
+        return () => listeners.delete(callback);
+      },
+      async getProperties(guid) {
+        ensure();
+        return (
+          await model.getItemsData([local(guid)], {
+            attributesDefault: true,
+            relationsDefault: { attributes: true, relations: false },
+          })
+        )[0];
+      },
+      setScan(data) {
+        ensure();
+        disposePoints(scan);
+        scan = data ? points(data) : undefined;
+        if (scan) scan.visible = display.scan;
+        if (scan) {
+          scan.matrix.fromArray(data?.matrix ?? alignment);
+          scan.matrixAutoUpdate = false;
+        }
+      },
+      setAlignment(matrix) {
+        ensure();
+        if (matrix.length !== 16 || !matrix.every(Number.isFinite))
+          throw Error("Alignment requires finite column-major 4x4 matrix");
+        alignment = matrix.slice();
+        if (scan) {
+          scan.matrix.fromArray(matrix);
+          scan.matrixAutoUpdate = false;
+          scan.updateMatrixWorld(true);
+        }
+      },
+      setResults(data) {
+        ensure();
+        disposePoints(results);
+        results = data ? points(data) : undefined;
+        if (results) results.visible = display.results;
+      },
+      setDisplay(options) {
+        ensure();
+        Object.assign(display, options);
+        if (options.model !== undefined) model.object.visible = options.model;
+        if (scan && options.scan !== undefined) scan.visible = options.scan;
+        if (results && options.results !== undefined)
+          results.visible = options.results;
+        for (const p of [scan, results])
+          if (p && options.pointSize)
+            (p.material as THREE.PointsMaterial).size = options.pointSize;
+      },
+      async preset(view) {
+        ensure();
+        const direction =
+          view === "top"
+            ? new THREE.Vector3(0, -0.001, 1)
+            : view === "front"
+              ? new THREE.Vector3(0, -1, 0)
+              : view === "side"
+                ? new THREE.Vector3(1, 0, 0)
+                : view === "interior"
+                  ? new THREE.Vector3(0.1, -0.1, 0.05)
+                  : new THREE.Vector3(1, -1, 1);
+        const eye = center.clone().addScaledVector(direction, radius);
+        await controls.setLookAt(
+          eye.x,
+          eye.y,
+          eye.z,
+          center.x,
+          center.y,
+          center.z,
+          false,
+        );
+        await core.update(true);
+      },
+      async setCategoryColors(enabled) {
+        ensure();
+        await model.resetColor(undefined);
+        if (enabled) {
+          const colors = ["#aec6cf", "#f1c27d", "#b7c9a8", "#c9b1dd"];
+          let n = 0;
+          for (const type of Object.keys(assets.manifest.counts.classes)) {
+            const selected = mesh.elements
+              .filter((e) => e.type === type)
+              .map((e) => local(e.guid));
+            await model.setColor(
+              selected,
+              new THREE.Color(colors[n++ % colors.length]),
+            );
+          }
+        }
+        await core.update(true);
+      },
+      fit,
+    };
+    async function selectGuid(guid: string, point?: number[]) {
+      ensure();
+      const id = local(guid);
+      await model.resetColor(undefined);
+      if (renderedIds.has(id)) await model.setColor([id], new THREE.Color("#ffb03b"));
+      if (disposed) return;
+      listeners.forEach((cb) =>
+        cb({
+          projectId: assets.manifest.projectId,
+          modelVersionId: assets.manifest.modelVersionId,
+          guid,
+          point,
+        }),
+      );
+      await core.update(true);
+    }
+    async function pick(event: MouseEvent) {
+      if (disposed) return;
+      const result = await model.raycast({
+        camera,
+        mouse: new THREE.Vector2(event.clientX, event.clientY),
+        dom: renderer.domElement,
+      });
+      if (result && !disposed) {
+        const guid = guids[ids.indexOf(result.localId)];
+        if (guid) await selectGuid(guid, result.point.toArray());
+      }
+    }
+    renderer.domElement.addEventListener("click", pick);
+    owned.removePick = () => renderer.domElement.removeEventListener("click", pick);
+    return runtime;
+  } catch (error) {
+    await dispose();
+    throw error;
   }
-  renderer.domElement.addEventListener("click", pick);
-  return runtime;
 }
