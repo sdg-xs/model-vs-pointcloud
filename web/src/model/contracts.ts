@@ -12,6 +12,7 @@ export interface ArtifactRef {
 export interface BufferLayout {
   byteOffset: number;
   byteLength: number;
+  /** Scalar count: positions use XYZ scalars (8 bytes each), not vertices. */
   count: number;
 }
 export interface ModelManifest {
@@ -74,7 +75,15 @@ export interface ScanDisplay {
   colors?: Float32Array;
   matrix?: number[];
 }
+export interface NavigationNode {
+  guid: string;
+  name: string;
+  type: string;
+  renderable: boolean;
+  children: NavigationNode[];
+}
 export interface ModelRuntime {
+  getNavigation(): Promise<NavigationNode>;
   select(guid: string): Promise<void>;
   focus(guid: string): Promise<void>;
   isolate(guid: string | null): Promise<void>;

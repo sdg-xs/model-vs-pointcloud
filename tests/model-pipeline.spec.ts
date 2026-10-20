@@ -171,6 +171,25 @@ try {
     let corrupted=false;try{await m.loadModel({...a,files:{...a.files,mesh:new Blob(['tampered'])}},document.getElementById('host'))}catch(e){corrupted=String(e).includes('integrity')}check(corrupted,'tampered artifact was accepted');
     const runtime = await m.loadModel(a, document.getElementById("host"));
     const mesh = runtime.getAnalysisMesh();
+    const navigation = await runtime.getNavigation();
+    const nodes: any[] = [];
+    const visit = (node: any) => { nodes.push(node); node.children.forEach(visit); };
+    visit(navigation);
+    const container = nodes.find((node) => node.type === "IFCPROJECT");
+    check(container?.guid && !container.renderable, "spatial project navigation");
+    check(container.name === "Coordinate proof", "spatial project name");
+    check((await runtime.getProperties(container.guid)).Name.value === container.name, "container properties");
+    let selectedContainer: any;
+    const stopContainer = runtime.onSelection((event: any) => selectedContainer = event);
+    await runtime.select(container.guid);
+    check(selectedContainer?.guid === container.guid, "container selection identity");
+    stopContainer();
+    for (const action of ["focus", "isolate"]) {
+      let rejected = false;
+      try { await runtime[action](container.guid); } catch (error) { rejected = String(error).includes("no renderable geometry"); }
+      check(rejected, "container " + action + " must reject safely");
+    }
+    check(expected.every((item: any) => nodes.some((node) => node.guid === item.guid && node.renderable)), "navigation rendered GUID coverage");
     check(mesh.elements.length === expected.length, "required class coverage");
     for (const e of expected) {
       const n = mesh.elements.findIndex((x: any) => x.guid === e.guid);

@@ -13,6 +13,7 @@ import type {
   ModelAssetSet,
   ModelRuntime,
   ModelSelection,
+  NavigationNode,
 } from "./contracts";
 export * from "./contracts";
 export async function sha256(blob: Blob): Promise<string> {
@@ -289,7 +290,10 @@ export async function loadModel(
   }
   const ids = await model.getItemsIdsWithGeometry();
   const guids = await model.getGuidsByLocalIds(ids);
-  const idByGuid = new Map(guids.map((g, i) => [g, ids[i]]));
+  const allIds = await model.getLocalIds();
+  const allGuids = await model.getGuidsByLocalIds(allIds);
+  const idByGuid = new Map(allGuids.flatMap((g, i) => g ? [[g, allIds[i]] as const] : []));
+  const renderedIds = new Set(ids);
   const min = new THREE.Vector3().fromArray(assets.manifest.bounds.min),
     max = new THREE.Vector3().fromArray(assets.manifest.bounds.max);
   const box = new THREE.Box3(min, max);
@@ -311,6 +315,11 @@ export async function loadModel(
   const local = (guid: string) => {
     const id = idByGuid.get(guid);
     if (id === undefined) throw Error("Unknown IFC GUID: " + guid);
+    return id;
+  };
+  const rendered = (guid: string) => {
+    const id = local(guid);
+    if (!renderedIds.has(id)) throw Error("IFC element has no renderable geometry: " + guid);
     return id;
   };
   async function fit() {
@@ -364,13 +373,38 @@ export async function loadModel(
     return p;
   };
   const runtime: ModelRuntime = {
+    async getNavigation() {
+      ensure();
+      const structure = await model.getSpatialStructure();
+      const data = await model.getItemsData(allIds, { attributesDefault: true });
+      const properties = new Map(allIds.map((id, i) => [id, data[i]]));
+      const guidById = new Map(allIds.map((id, i) => [id, allGuids[i]]));
+      const included = new Set<string>();
+      const node = (item: {localId: number | null; category: string | null; children?: any[]}): NavigationNode[] => {
+        const children = (item.children ?? []).flatMap(node);
+        const guid = item.localId === null ? null : guidById.get(item.localId);
+        if (!guid) return children;
+        included.add(guid);
+        const attrs: any = properties.get(item.localId!);
+        return [{ guid, name: String(attrs?.Name?.value ?? ""), type: String(attrs?._category?.value ?? attrs?._category ?? item.category ?? "UNKNOWN"), renderable: renderedIds.has(item.localId!), children }];
+      };
+      const roots = node(structure);
+      if (roots.length !== 1) throw Error("Expected one IFC project navigation root");
+      // IFC permits represented entities without a spatial containment relationship.
+      // Retain their real GUIDs in navigation without inventing containment metadata.
+      for (let i = 0; i < ids.length; i++) {
+        if (guids[i] && !included.has(guids[i]!)) roots[0].children.push(...node({localId: ids[i], category: null}));
+      }
+      ensure();
+      return roots[0];
+    },
     async select(guid) {
       await selectGuid(guid);
     },
     async focus(guid) {
       ensure();
       const geometry = await model.getItemsGeometry(
-        [local(guid)],
+        [rendered(guid)],
         0 /* CurrentLod.GEOMETRY */,
       );
       const bounds = new THREE.Box3();
@@ -393,10 +427,11 @@ export async function loadModel(
     },
     async isolate(guid) {
       ensure();
+      const selected = guid === null ? null : rendered(guid);
       await model.resetVisible();
-      if (guid) {
+      if (selected !== null) {
         await model.setVisible(undefined, false);
-        await model.setVisible([local(guid)], true);
+        await model.setVisible([selected], true);
       }
       await core.update(true);
     },
@@ -534,8 +569,9 @@ export async function loadModel(
   };
   async function selectGuid(guid: string, point?: number[]) {
     ensure();
+    const id = local(guid);
     await model.resetColor(undefined);
-    await model.setColor([local(guid)], new THREE.Color("#ffb03b"));
+    if (renderedIds.has(id)) await model.setColor([id], new THREE.Color("#ffb03b"));
     if (disposed) return;
     listeners.forEach((cb) =>
       cb({
