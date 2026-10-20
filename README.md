@@ -1,5 +1,47 @@
 # Hemyrso
 
+A HEMY web workspace for BIM and site-scan review. Native React provides projects, browser uploads and reviewed findings. That Open converts IFC into reusable Fragments and supplies the full-resolution model triangles used by analysis; model versions and IFC GlobalIds remain linked to measurements and exports.
+
+## Native web workspace
+
+Install Python 3.11 and Node.js/npm. From this directory in PowerShell:
+
+```powershell
+py -3.11 -m venv .venv
+./.venv/Scripts/python.exe -m pip install -r requirements.txt
+npm.cmd ci
+./start.ps1
+```
+
+Open **http://127.0.0.1:8765**. Create a project, upload IFC and E57 files in either order, inspect and explicitly confirm alignment, run a scoped comparison, then review/export findings. Confirmed findings are exported by default; the include-all option exports every review state. Saved reviews remain available after alignment reset and reopening. After a service restart, select and reopen the project from the project list.
+
+Unchanged models reopen from stored Fragments without reconversion. Conversion, model viewing and analysis geometry use the same That Open pipeline, with source hash, importer/settings identity and project-coordinate metadata. Display clipping/isolation/LOD do not change the measured geometry or denominator. New findings must identify the exact reviewed run.
+
+The tested package set uses Fragments 3.4.8, web-ifc 0.0.77 and Three.js 0.182.0. A narrow build-time placement-precision correction checks the exact upstream source hash; installed packages remain untouched. Its identifier and tessellation settings participate in model identity. See [model-pipeline research](docs/research/thatopen-model-pipeline.md) before upgrades.
+
+The development adapter stores uploads and derived artifacts under `.hemyrso/workspaces`, keeps original sources unchanged, and permits one active project/job. It stages and validates uploads before publication, checks artifact integrity and rejects stale writes. Defaults are 256 MiB per IFC/derived model artifact and 1 GiB per E57 scan. E57 is the supported scan format; IFC source-unit metadata requires an explicit supported SI length unit. Scan processing remains bounded as described below. **20 mm remains a provisional development tolerance**, and suspected deviations require human review.
+
+Built assets, workers, WASM and fonts are served locally. Rayfin/Entra/OneLake hosting is a separate milestone; do not expose the loopback development API as a public multi-user service. The [Imerso workflow matrix](docs/research/imerso-workflow-matrix.md) distinguishes public product observations from our implementation choices and unknown internals.
+
+For frontend development, keep the service running and start `npm.cmd run dev:web` in a second terminal. Open http://127.0.0.1:5173. The development proxy forwards trusted local requests while preserving rejection of foreign origins.
+
+Native checks:
+
+```powershell
+./.venv/Scripts/python.exe -m pytest -q
+npm.cmd run typecheck
+npm.cmd run build:web
+npm.cmd run test:model
+npm.cmd run test:web
+npx.cmd tsx web/src/api/development-client.test.ts
+```
+
+The browser checks use installed Chrome; set `CHROME_PATH` if needed. They exercise actual conversion/rendering against controlled fixtures. The migration verification report records the actual service/workshop upload workflow separately.
+
+## Legacy workspace and measurement reference
+
+Stop the service and run `./start.ps1 -Legacy` to use the earlier local-path interface. The instructions and behavior below describe that fallback. Its original importer and historical run provenance remain available independently of the native That Open pipeline.
+
 Local BIM and scan deviation review using an IFC model and E57 scan. Sources stay unchanged. Geometry conversion, measurements, project files, browser assets, and reviewed findings stay on this computer.
 
 Install Python 3.11 and Node.js with npm, then run from this directory in PowerShell:
@@ -7,7 +49,7 @@ Install Python 3.11 and Node.js with npm, then run from this directory in PowerS
 ```powershell
 py -3.11 -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements.txt
-./start.ps1
+./start.ps1 -Legacy
 ```
 
 The start script installs frontend dependencies when absent, builds local assets, and starts the service at **http://127.0.0.1:8765**. Initial dependency installation needs internet access; the built application uses local assets. Stop it with Ctrl+C. It binds to loopback and rejects foreign Host and browser Origin headers.

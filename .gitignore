@@ -6,7 +6,10 @@ __pycache__/
 .superpowers/
 .playwright-cli/
 output/playwright/
+output/task4-race-review.mjs
 frontend/dist/
+web/dist/
+web/.vite/
 workshop-scan-bim-viewer/
 *.pyc
 *.log

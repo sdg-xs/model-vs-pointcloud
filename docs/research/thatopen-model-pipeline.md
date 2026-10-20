@@ -54,7 +54,7 @@ Bounds (metres): min `[-10.346769448995722, -5.154562139586549, -0.1729416896060
 |---|---:|---|
 | ifc | 1306585 | `c72026b3359c2996d6824fc2d254d205c8ed6f688db0fdbf292d1351eb8c5334` |
 | fragments | 283683 | `4fb9f9906bfebbea599e9ff7779cc9c3ace4f033b380af79103dbce5731de293` |
-| mesh | 2083296 | `49fc036383b4d92fd5439e20c9775cb38a8a3d6dcdf60f215361caa30f1079a0` |
+| mesh | 2083296 | `ce97e3626ee8d882b9ffeb29b42abc11f74a78d7b15aa319f738cc1895b63b3b` |
 
 The old IfcOpenShell importer produced 24,220 triangles; default uncorrected Fragments/web-ifc produced 19,152. Per-GUID comparison confirms all 30 elements are present. After correction and CIRCLE_SEGMENTS128, planar objects retain their exact former triangle counts and maximum bound differences below 0.001 mm. The extra triangles occur in curved tanks, chairs, computer assemblies and bins. For example Tank1 changes 1236?3128 triangles; TrashCan1 changes1008?2536. Their bounds now differ from the former tessellation by0.389/0.339mm respectively. Chair2's bounds differ by1.566mm from the old independently tessellated shape; neither tessellation's bounds are an analytic-reference proof. No geometry was silently omitted to obtain a matching triangle count.
 

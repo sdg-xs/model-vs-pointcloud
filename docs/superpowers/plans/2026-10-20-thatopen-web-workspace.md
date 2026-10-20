@@ -28,7 +28,7 @@
 ## Review focus
 
 1. Millimetre units, placed/instanced elements and shifted origins must map display and analysis to the same metres; test in Task 2.
-2. Old conversion/selection/upload responses must not affect a replacement project; test in Tasks 2–4.
+2. Old conversion/selection/upload responses must not affect a replacement project; test in Tasks 2â€“4.
 3. Clipping, isolation and Fragments LOD must not change analysis geometry or sample scope; test in Tasks 2 and 5.
 4. Partial/oversized/cancelled uploads and source changes must not publish mixed artifact sets; test in Task 3.
 5. Existing project findings and converter provenance must survive migration, reopen and job failures; test in Tasks 3 and 5.
@@ -63,11 +63,11 @@ Keep existing `frontend/` operational until the new workspace passes end-to-end 
 
 **Produces:** `docs/research/imerso-workflow-matrix.md`; reviewed baseline; branch `feat/thatopen-web-workspace` at execution.
 
-- [ ] Inspect `git diff`, `AGENTS.md` and the verification report; identify user-owned changes before the baseline commit.
-- [ ] Reconcile AGENTS architecture wording with the user's latest direction: That Open converts IFC, native React is the target, analysis services are language-independent. Preserve Rayfin as the backend direction and preserve unrelated instructions.
-- [ ] Reuse the saved REA product capture. For further evidence, use the installed CLI's actual help/schema and explicitly selected Imerso public tour/demo. Authenticated application evidence requires an available authorized target; mark absent access as a gap, not inferred functionality.
-- [ ] Write a matrix for upload/project, model/scan navigation, alignment, tolerance/deviation review, finding lifecycle and export. Every row names evidence ID/URL, observed behavior, proposed Hemyrso behavior, acceptance check and unknowns. Do not attribute our distance algorithm to Imerso.
-- [ ] Verify the matrix covers the first milestone, commit only the reviewed baseline and research changes, then create the migration branch. Keep source data untracked and unchanged.
+- [x] Inspect `git diff`, `AGENTS.md` and the verification report; identify user-owned changes before the baseline commit.
+- [x] Reconcile AGENTS architecture wording with the user's latest direction: That Open converts IFC, native React is the target, analysis services are language-independent. Preserve Rayfin as the backend direction and preserve unrelated instructions.
+- [x] Reuse the saved REA product capture. For further evidence, use the installed CLI's actual help/schema and explicitly selected Imerso public tour/demo. Authenticated application evidence requires an available authorized target; mark absent access as a gap, not inferred functionality.
+- [x] Write a matrix for upload/project, model/scan navigation, alignment, tolerance/deviation review, finding lifecycle and export. Every row names evidence ID/URL, observed behavior, proposed Hemyrso behavior, acceptance check and unknowns. Do not attribute our distance algorithm to Imerso.
+- [x] Verify the matrix covers the first milestone, commit only the reviewed baseline and research changes, then create the migration branch. Keep source data untracked and unchanged.
 
 **Check:** `git status --short`, `git log -1 --oneline`, `git branch --show-current`; matrix rows distinguish observations from proposals. Stop baseline preparation if an unrelated user change cannot be safely separated.
 
@@ -84,13 +84,13 @@ Keep existing `frontend/` operational until the new workspace passes end-to-end 
 - `ModelRuntime`: `select(guid)`, `focus(guid)`, `isolate(guid | null)`, `setClip(z | null)`, `getAnalysisMesh()`, `dispose()`; async operations return promises, and selection events contain project/model version plus GUID.
 - `AnalysisMesh`: float64 XYZ positions, uint32 triangle indices, uint32 triangle-element indices and `{guid,type,name}` elements, in fully placed project metres.
 
-- [ ] Inspect official package peer dependencies, public geometry-extraction APIs, included worker files and WASM compatibility. Record the exact compatible versions and API calls; lock them. Verify Fragments full-resolution extraction/placements before adopting an extraction path. Never use renderer LOD or raycast meshes as analysis geometry.
-- [ ] Add failing fixtures for mm units, a rotated/translated occurrence, repeated geometry, large coordinates and known plane distances. Assert bounds/coordinates within 0.001 m, exact GUID association, complete required class coverage and deterministic asset identity for unchanged bytes/settings.
-- [ ] Run `npm run test:model`; verify failure comes from the absent model adapter, not broken browser setup. Add the npm script with this task.
-- [ ] Implement conversion and runtime adapters using the verified That Open APIs. Persist Fragments and the analysis mesh from the same import configuration, including coordinate metadata and warnings. If the selected package cannot expose equivalent full-resolution geometry, record the failing fixture and resolve that API gap before Task 3; do not fall back silently to IfcOpenShell as model owner.
-- [ ] Add cancellation/replacement and dispose tests. Reopen saved Fragments with the importer disabled; verify no IFC reconversion, and verify clipping/isolation/LOD leave analysis buffer hashes unchanged.
-- [ ] Run `npm run test:model`, then convert the actual workshop IFC. Record timing, required class/GUID coverage, bounds, warnings and artifact sizes. Triangle counts may differ from the old importer; investigate missing geometry rather than demanding identical tessellation.
-- [ ] Review the model/mesh/coordinate contract and commit this deliverable before dependent service/UI work.
+- [x] Inspect official package peer dependencies, public geometry-extraction APIs, included worker files and WASM compatibility. Record the exact compatible versions and API calls; lock them. Verify Fragments full-resolution extraction/placements before adopting an extraction path. Never use renderer LOD or raycast meshes as analysis geometry.
+- [x] Add failing fixtures for mm units, a rotated/translated occurrence, repeated geometry, large coordinates and known plane distances. Assert bounds/coordinates within 0.001 m, exact GUID association, complete required class coverage and deterministic asset identity for unchanged bytes/settings.
+- [x] Run `npm run test:model`; verify failure comes from the absent model adapter, not broken browser setup. Add the npm script with this task.
+- [x] Implement conversion and runtime adapters using the verified That Open APIs. Persist Fragments and the analysis mesh from the same import configuration, including coordinate metadata and warnings. If the selected package cannot expose equivalent full-resolution geometry, record the failing fixture and resolve that API gap before Task 3; do not fall back silently to IfcOpenShell as model owner.
+- [x] Add cancellation/replacement and dispose tests. Reopen saved Fragments with the importer disabled; verify no IFC reconversion, and verify clipping/isolation/LOD leave analysis buffer hashes unchanged.
+- [x] Run `npm run test:model`, then convert the actual workshop IFC. Record timing, required class/GUID coverage, bounds, warnings and artifact sizes. Triangle counts may differ from the old importer; investigate missing geometry rather than demanding identical tessellation.
+- [x] Review the model/mesh/coordinate contract and commit this deliverable before dependent service/UI work.
 
 ## Task 3: Persist uploaded model/scan artifacts and connect analysis
 
@@ -106,28 +106,28 @@ Keep existing `frontend/` operational until the new workspace passes end-to-end 
 - `GET /api/assets/{artifactId}`: streams a validated artifact of the active project; supports browser reload. No client-supplied filesystem path.
 - `ProjectClient`: `createProject(name)`, `listProjects()`, `uploadModel(assets, signal)`, `uploadScan(projectId, file, signal)`, `getState()`, `openProject(projectId)`, `confirmAlignment(revision)`, `compare(request)`, `getResults(runId)`, `saveFinding(finding)`, `exportFindings(includeAll)`; write methods carry expected version/revision to reject stale actions. `uploadModel` returns `ModelAssetSet`; workspace/state results include stored asset descriptors so reopening needs no user file reselection.
 
-- [ ] Write failing API tests: empty workspace creation/list/reopen; model-first and scan-first upload readiness; full asset roundtrip; NaN vertices; out-of-range indices; buffer/count/hash mismatch; duplicate/missing GUID identity; forbidden paths; oversized/aborted upload; replacement during publication; foreign Origin; missing artifact. Assert no ready manifest is published on failure.
-- [ ] Run `./.venv/Scripts/python.exe -m pytest tests/test_assets.py -q`; observe the missing endpoint/registry failures.
-- [ ] Implement staged upload, server-generated IDs, bounded reads, validated manifests and atomic publication. Clean up interrupted staging. Prevent clients from supplying arbitrary paths or reusing another project's artifact IDs. Preserve local Host/Origin rules.
-- [ ] Connect comparison to the uploaded That Open analysis mesh; attach model/scan versions and artifact hashes to every new run. Keep old manifests readable with explicitly legacy converter provenance; do not rewrite previous findings or results.
-- [ ] Test known 0/10/40 mm planes through the actual upload-to-comparison API. At 20 mm assert suspect states `[false,false,true]` and absolute distance error below 1 mm. Test retry after a failed job and source/version change rejection.
-- [ ] Add/verify `ProjectClient` adapter contract tests and run all backend tests. Commit service contracts and implementation after review.
+- [x] Write failing API tests: empty workspace creation/list/reopen; model-first and scan-first upload readiness; full asset roundtrip; NaN vertices; out-of-range indices; buffer/count/hash mismatch; duplicate/missing GUID identity; forbidden paths; oversized/aborted upload; replacement during publication; foreign Origin; missing artifact. Assert no ready manifest is published on failure.
+- [x] Run `./.venv/Scripts/python.exe -m pytest tests/test_assets.py -q`; observe the missing endpoint/registry failures.
+- [x] Implement staged upload, server-generated IDs, bounded reads, validated manifests and atomic publication. Clean up interrupted staging. Prevent clients from supplying arbitrary paths or reusing another project's artifact IDs. Preserve local Host/Origin rules.
+- [x] Connect comparison to the uploaded That Open analysis mesh; attach model/scan versions and artifact hashes to every new run. Keep old manifests readable with explicitly legacy converter provenance; do not rewrite previous findings or results.
+- [x] Test known 0/10/40 mm planes through the actual upload-to-comparison API. At 20 mm assert suspect states `[false,false,true]` and absolute distance error below 1 mm. Test retry after a failed job and source/version change rejection.
+- [x] Add/verify `ProjectClient` adapter contract tests and run all backend tests. Commit service contracts and implementation after review.
 
 ## Task 4: Build the native React review workspace
 
 **Files:** React/Vite files listed above; `web/src/workspace/ModelViewport.tsx`, `ModelInspector.tsx`, `ProjectPanel.tsx`, `AlignmentPanel.tsx`, `ComparisonPanel.tsx`, `FindingsPanel.tsx`, `useWorkspace.ts`; `tests/web-workspace.spec.ts`.
 
-**Consumes:** Tasks 2–3 adapters. React receives immutable summaries/events; model buffers and the render loop stay inside the runtime adapter.
+**Consumes:** Tasks 2â€“3 adapters. React receives immutable summaries/events; model buffers and the render loop stay inside the runtime adapter.
 
-**Produces:** a functioning browser upload → model/scan review → comparison → finding/export/reopen workflow.
+**Produces:** a functioning browser upload â†’ model/scan review â†’ comparison â†’ finding/export/reopen workflow.
 
-- [ ] Add failing browser assertions for file uploads without path fields, native canvas rather than iframe, preserved HEMY styles, blocked comparison before confirmation, version/GUID selection linkage, display controls and finding/export persistence.
-- [ ] Run `npm run test:web`; verify expected missing-workspace failures. Define `dev:web`, `build:web`, `typecheck` and `test:web` scripts with the build setup in this task.
-- [ ] Implement React/Vite/Tailwind and the workspace components. Use refs/effects for model ownership; generation tokens and abort signals for replacement; one disposal path per mounted runtime. Show upload/conversion/job progress and actionable failures.
-- [ ] Add StrictMode remount, rapid project switch, stale selection, worker failure and cancelled-upload cases. Assert resource disposal and that old data cannot populate the current project.
-- [ ] Exercise Model/Scan/Overlay, category colours, focus/isolate/show-all, camera presets, Z clipping and F-to-fit outside editable controls. Assert clipping affects visible picks, not measurements or denominator.
-- [ ] Serve Vite development requests through a same-origin API proxy; production build stays same-origin. Test the production build under the actual CSP. Retain `frame-ancestors 'none'` because native mounting does not require iframe permission.
-- [ ] Run `npm run typecheck`, `npm run build:web`, `npm run test:web` and `npm run test:model`; review and commit the working workspace.
+- [x] Add failing browser assertions for file uploads without path fields, native canvas rather than iframe, preserved HEMY styles, blocked comparison before confirmation, version/GUID selection linkage, display controls and finding/export persistence.
+- [x] Run `npm run test:web`; verify expected missing-workspace failures. Define `dev:web`, `build:web`, `typecheck` and `test:web` scripts with the build setup in this task.
+- [x] Implement React/Vite/Tailwind and the workspace components. Use refs/effects for model ownership; generation tokens and abort signals for replacement; one disposal path per mounted runtime. Show upload/conversion/job progress and actionable failures.
+- [x] Add StrictMode remount, rapid project switch, stale selection, worker failure and cancelled-upload cases. Assert resource disposal and that old data cannot populate the current project.
+- [x] Exercise Model/Scan/Overlay, category colours, focus/isolate/show-all, camera presets, Z clipping and F-to-fit outside editable controls. Assert clipping affects visible picks, not measurements or denominator.
+- [x] Serve Vite development requests through a same-origin API proxy; production build stays same-origin. Test the production build under the actual CSP. Retain `frame-ancestors 'none'` because native mounting does not require iframe permission.
+- [x] Run `npm run typecheck`, `npm run build:web`, `npm run test:web` and `npm run test:model`; review and commit the working workspace.
 
 ## Task 5: Validate, switch the launcher and deliver the milestone
 
@@ -135,12 +135,12 @@ Keep existing `frontend/` operational until the new workspace passes end-to-end 
 
 **Consumes:** complete native workspace and versioned analysis pipeline.
 
-- [ ] Extend the browser test before switching the default launcher: upload actual workshop IFC/E57, convert, load, confirm alignment, compare at 20 mm with a 5,000-point cap, select a sample, query its GUID properties, save/review/export and reopen. Verify browser upload and reload, not server filesystem shortcuts.
-- [ ] Verify all new runs record That Open-derived mesh provenance. Confirm exported GUID/model version matches the selected measured surface. Reopen with conversion disabled to prove cached Fragments are used. Confirm legacy findings still display their original run provenance.
-- [ ] Switch `start.ps1` to build/serve the native workspace; preserve one documented legacy fallback until migration acceptance. Remove redundant property parsing only after all consumers use the new runtime.
-- [ ] Run `./.venv/Scripts/python.exe -m pytest -q`, `npm run typecheck`, `npm run build:web`, `npm run test:model`, `npm run test:web`, and retained legacy checks until fallback retirement. Run `git diff --check`.
-- [ ] Inspect desktop/mobile screenshots and the actual production server workflow. Record import/reload/compare timing, artifacts, memory observations, class warnings and source hashes. Mark/dismiss test findings; return alignment to unconfirmed.
-- [ ] Request independent whole-branch review, fix material findings and rerun affected checks. Commit the milestone with evidence and migration instructions. Do not merge, deploy or publish as part of this plan without a separate request.
+- [x] Extend the browser test before switching the default launcher: upload actual workshop IFC/E57, convert, load, confirm alignment, compare at 20 mm with a 5,000-point cap, select a sample, query its GUID properties, save/review/export and reopen. Verify browser upload and reload, not server filesystem shortcuts.
+- [x] Verify all new runs record That Open-derived mesh provenance. Confirm exported GUID/model version matches the selected measured surface. Reopen with conversion disabled to prove cached Fragments are used. Confirm legacy findings still display their original run provenance.
+- [x] Switch `start.ps1` to build/serve the native workspace; preserve one documented legacy fallback until migration acceptance. Remove redundant property parsing only after all consumers use the new runtime.
+- [x] Run `./.venv/Scripts/python.exe -m pytest -q`, `npm run typecheck`, `npm run build:web`, `npm run test:model`, `npm run test:web`, and retained legacy checks until fallback retirement. Run `git diff --check`.
+- [x] Inspect desktop/mobile screenshots and the actual production server workflow. Record import/reload/compare timing, artifacts, memory observations, class warnings and source hashes. Mark/dismiss test findings; return alignment to unconfirmed.
+- [x] Request independent whole-branch review, fix material findings and rerun affected checks. Commit the milestone with evidence and migration instructions. Do not merge, deploy or publish as part of this plan without a separate request.
 
 ## Subsequent plan: hosted application services
 
@@ -148,6 +148,6 @@ After the native model/workflow milestone, verify actual Rayfin documentation, S
 
 ## Self-review and completion criteria
 
-Every first-milestone requirement maps to Tasks 1–5; hosted operations are explicitly separate. The five review-focus cases have owning tests. Model identities, asset contracts and runtime methods are shared between tasks. A successful milestone requires the real workshop browser workflow and That Open geometry provenance, not a React shell around the existing mesh generator.
+Every first-milestone requirement maps to Tasks 1â€“5; hosted operations are explicitly separate. The five review-focus cases have owning tests. Model identities, asset contracts and runtime methods are shared between tasks. A successful milestone requires the real workshop browser workflow and That Open geometry provenance, not a React shell around the existing mesh generator.
 
 Implementation begins after review of this plan and its companion design. No code migration, dependency installation, commit or branch switch is part of the planning-only request.
