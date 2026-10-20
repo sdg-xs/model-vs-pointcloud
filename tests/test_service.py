@@ -29,7 +29,9 @@ def wait(client):
         if state['job']['status'] != 'running':
             return state
         time.sleep(.01)
-    pytest.fail('job did not finish')
+    import faulthandler
+    faulthandler.dump_traceback()
+    pytest.fail('job did not finish: ' + repr(state))
 
 
 @pytest.fixture

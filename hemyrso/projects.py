@@ -229,7 +229,7 @@ class ProjectStore:
                     self.project['scan_summary'] = {k: v for k, v in scan.items() if k != 'points'}
                     self.project['artifacts'] = dict(model=self.save_arrays('model', model, ['vertices', 'faces', 'triangle_elements']),
                         scan=self.save_arrays('scan', scan, ['points']))
-                    self.project['conversion'] = dict(units='metres', converter='hemyrso-1', scan_voxel_m=scan['voxel_m'], scan_max_points=scan['max_points'])
+                    self.project['conversion'] = dict(units='metres', converter='legacy-ifcopenshell', scan_voxel_m=scan['voxel_m'], scan_max_points=scan['max_points'])
                     self.model, self.scan = model, scan
                     self.project['status'] = 'ready'
             return self.submit('Starting import', work)
@@ -292,6 +292,9 @@ class ProjectStore:
             self.save()
             return self.project['alignment']
 
+    def verify_artifacts(self):
+        """Uploaded adapters additionally verify their immutable derived artifacts."""
+
     def compare(self, settings):
         with self.guard:
             self.idle()
@@ -310,6 +313,7 @@ class ProjectStore:
                 if not unchanged:
                     with self.guard:
                         self.invalidate()
+                self.verify_artifacts()
             def work(token):
                 self.stage('Verifying source hashes')
                 verify_sources()
@@ -326,6 +330,12 @@ class ProjectStore:
                     summary = {key: value for key, value in result.items() if key not in array_keys}
                     summary.update(id=run_id, alignment_revision=accepted['revision'], alignment=accepted,
                         sources=sources, created_at=now(),
+                        converter=copy.deepcopy(project.get('conversion', {'converter':'legacy-ifcopenshell'})),
+                        modelVersionId=(project.get('model_assets') or {}).get('manifest', {}).get('modelVersionId'),
+                        scanVersionId=(project.get('scan_asset') or {}).get('scanVersionId'),
+                        artifactHashes={**{k:v['sha256'] for k,v in (project.get('model_assets') or {}).get('artifacts',{}).items()},
+                            **({'scan':sources['e57']['sha256']} if project.get('workspace') else {})},
+                        elements=copy.deepcopy(model['elements']),
                         artifact=self.save_arrays('run-' + run_id, result, array_keys), status='ready')
                     self.project['runs'].append(summary)
                     self.project['active_run'] = run_id
