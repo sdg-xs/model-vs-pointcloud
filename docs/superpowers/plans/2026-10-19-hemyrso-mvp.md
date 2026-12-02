@@ -1,4 +1,4 @@
-# Hemyrso local MVP implementation plan
+# BIMvsCloud local MVP implementation plan
 
 > **For agentic workers:** Use superpowers:subagent-driven-development task by task. The user explicitly requested implementation on 2026-10-19. Execute in this checkout on branch `feat/local-deviation-mvp`.
 

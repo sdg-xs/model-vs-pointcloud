@@ -1,19 +1,18 @@
-# Hemyrso
+# BIMvsCloud
 
-A HEMY web workspace for BIM and site-scan review. Native React provides projects, browser uploads and distance-map visualization. That Open converts IFC into reusable Fragments and supplies the full-resolution model triangles used by analysis; model versions and IFC GlobalIds remain linked to measurements.
+A web workspace for BIM and site-scan review. Native React provides projects, browser uploads and distance-map visualization. That Open converts IFC into reusable Fragments and supplies the full-resolution model triangles used by analysis; model versions and IFC GlobalIds remain linked to measurements.
+
+Existing storage paths, Python module names and environment variables retain their original identifiers for compatibility with saved projects and deployments.
 
 ## Native web workspace
 
-Install Python 3.11 and Node.js/npm. From this directory in PowerShell:
+On Windows, install Python 3.11, Node.js/npm, Git, and Visual Studio C++ Build Tools with CMake. From this directory in PowerShell:
 
 ```powershell
-py -3.11 -m venv .venv
-./.venv/Scripts/python.exe -m pip install -r requirements.txt
-npm.cmd ci
-./start.ps1
+npm.cmd run dev
 ```
 
-Open **http://127.0.0.1:8765**. Create a project, upload an IFC or That Open Fragments (`.frag`) model and a Gaussian splat PLY site scan in either order, inspect and lock the scan placement, run a scoped comparison, then view the distance map. The native workspace no longer shows finding review, export, or selected-element panels; existing findings remain stored. After a service restart, select and reopen the project from the project list.
+On first run, the launcher installs the pinned JavaScript and Python dependencies and builds the pinned CCCoreLib worker if missing; this requires internet access. It starts the local API and Vite together. Open **http://127.0.0.1:5173** and press Ctrl+C in the terminal to stop both. Ports 5173 and 8765 must be free; stop an existing application instance before starting another. Create a project, upload an IFC or That Open Fragments (`.frag`) model and a Gaussian splat PLY site scan in either order, inspect and lock the scan placement, run a scoped comparison, then view the distance map. The native workspace no longer shows finding review, export, or selected-element panels; existing findings remain stored. After a service restart, select and reopen the project from the project list.
 
 New comparisons require the native CCCoreLib worker described below. If it is missing, comparison is unavailable; the application does not fall back to another engine.
 
@@ -59,7 +58,7 @@ This is a development build, not an approved distribution. CCCoreLib is LGPL-2.0
 
 Built assets, workers, WASM and fonts are served locally. Rayfin/Entra/OneLake hosting is a separate milestone; do not expose the loopback development API as a public multi-user service. The [Imerso workflow matrix](docs/research/imerso-workflow-matrix.md) distinguishes public product observations from our implementation choices and unknown internals.
 
-For frontend development, keep the service running and start `npm.cmd run dev:web` in a second terminal. Open http://127.0.0.1:5173. The development proxy forwards trusted local requests while preserving rejection of foreign origins.
+For frontend-only development, keep the service running and start `npm.cmd run dev:web` in a second terminal. The development proxy forwards trusted local requests while preserving rejection of foreign origins.
 
 Native checks:
 
@@ -69,6 +68,7 @@ npm.cmd run typecheck
 npm.cmd run build:web
 npm.cmd run test:model
 npm.cmd run test:heatmap
+npm.cmd run test:dev
 npm.cmd run test:web
 npx.cmd tsx web/src/api/development-client.test.ts
 ```

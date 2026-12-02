@@ -1,4 +1,4 @@
-/** Independent HEMY palette: green within tolerance, yellow at 2x, red at 4x. */
+/** Independent palette: green within tolerance, yellow at 2x, red at 4x. */
 export function heatColour(distanceMm: number, toleranceMm: number): number[] {
   if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) throw Error('Colour tolerance must be positive and finite');
   if (!Number.isFinite(distanceMm) || distanceMm < 0) throw Error('Distance must be finite and nonnegative');

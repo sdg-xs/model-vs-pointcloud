@@ -1,10 +1,10 @@
-# Hemyrso local deviation review MVP
+# BIMvsCloud local deviation review MVP
 
 Status: Approved for implementation on 2026-10-19. The user requested implementation after receiving this written specification. Implementation follows `docs/superpowers/plans/2026-10-19-hemyrso-mvp.md`.
 
 ## Purpose and users
 
-Build a local application for HEMY's BIM coordinator to compare an intended BIM model with a site point cloud, investigate suspected deviations, and export confirmed findings for site decisions. Imerso is a product reference. Its public descriptions do not establish its implementation or algorithms.
+Build a local application for BIMvsCloud's BIM coordinator to compare an intended BIM model with a site point cloud, investigate suspected deviations, and export confirmed findings for site decisions. Imerso is a product reference. Its public descriptions do not establish its implementation or algorithms.
 
 Success means that the coordinator can complete the workflow below with the supplied workshop data and distinguish measured evidence from uncertainty. This version assists human review. Its output is not a certification of construction quality.
 
@@ -115,7 +115,7 @@ Report unsupported IFC geometry and skipped entities with counts and identifiers
 3. A controlled alignment example recovers a known rigid transform. A degenerate correspondence set produces an actionable error. The viewer and processor use the same accepted transform.
 4. A controlled plane example measures known 0 mm, 10 mm, and 40 mm offsets within 1 mm of numerical error. At a 20 mm threshold, the 40 mm sample is suspect and the 10 mm sample is within threshold. This verifies the computation, not the physical accuracy of the scanner.
 5. A scan with no coverage of a model region does not create a missing-element finding. Distant clutter remains a candidate that a reviewer can dismiss.
-6. At least one real workshop comparison completes for a selected region. Record its included samples, settings, duration, and observed resource limits. Real-world correctness remains provisional until HEMY supplies a verified real deviation or independent measurement.
+6. At least one real workshop comparison completes for a selected region. Record its included samples, settings, duration, and observed resource limits. Real-world correctness remains provisional until BIMvsCloud supplies a verified real deviation or independent measurement.
 7. Confirmed and dismissed findings, notes, alignment, and run settings survive project reopening. Stale results are not reused after source or alignment changes.
 8. CSV export round-trips notes containing commas, quotes, and line breaks and preserves element identity and measurements. User-authored formula-like content opens as text in a spreadsheet.
 9. The application can complete the workflow using local data and local runtime assets after installation. It reports failures without modifying source files.
@@ -132,11 +132,11 @@ Before implementation, prepare a plan with concrete dependencies, file ownership
 
 ## Reference boundary
 
-Imerso's public product description at https://www.imerso.com/product describes BIM and scan comparison, adjustable tolerances, review colours, progress tracking, and exports. Those descriptions informed the initial workflow. The distance method, local architecture, provisional threshold, and acceptance criteria above are Hemyrso design choices, not reverse-engineered claims about Imerso.
+Imerso's public product description at https://www.imerso.com/product describes BIM and scan comparison, adjustable tolerances, review colours, progress tracking, and exports. Those descriptions informed the initial workflow. The distance method, local architecture, provisional threshold, and acceptance criteria above are BIMvsCloud design choices, not reverse-engineered claims about Imerso.
 
 ## Approved IFC data extension
 
-Use That Open's `web-ifc` API for local IFC attributes, property sets, type and material properties, and spatial navigation. The user chose this scope over a full Components/Fragments viewer migration. Retain the current HEMY-styled UI, model/scan coordinates, Python triangle-distance engine, comparison gates, persisted findings, and CSV exports.
+Use That Open's `web-ifc` API for local IFC attributes, property sets, type and material properties, and spatial navigation. The user chose this scope over a full Components/Fragments viewer migration. Retain the current BIMvsCloud-styled UI, model/scan coordinates, Python triangle-distance engine, comparison gates, persisted findings, and CSV exports.
 
 Parse the currently selected project IFC in a browser worker using local JavaScript and WASM assets. Provide a searchable model tree or element list and a property inspector. Selecting a renderable tree element highlights and can focus its model geometry. Viewport selection and measured findings open properties through the associated IFC GlobalId. Express IDs are local parser references, never replacements for persisted GlobalIds. Spatial container nodes without geometry can show properties without a geometry-focus action.
 
@@ -144,4 +144,4 @@ The service exposes only the active project's validated IFC bytes through a fixe
 
 Verify the worker and property queries against `workshop.ifc`, including an actual viewport element's GlobalId. Confirm the selected GUID matches the Python element mapping and remains unchanged in a finding/CSV after the extension. Re-run the existing UI and backend checks. A complete Fragments rendering migration and IFC editing are deferred.
 
-The user also requested the workflow quality of `champeon492-afk/workshop-scan-bim-viewer`. Adopt its useful interaction patterns within the HEMY design: Overlay/Scan/Model presets, element categories and focus/isolation, isometric/top/interior views, an upper Z clipping control in project metres, and a keyboard fit shortcut that does not intercept text entry. Clip model, scan and measured overlay consistently and exclude clipped points from picks. Display settings must not alter the saved comparison scope or denominator. A selected element can show counts and within-threshold ratios for its attributed measured samples, explicitly labelled as sampled proximity evidence. Reference statistics, station toggles, RGB display, reverse support heatmaps and full-resolution agreement percentages are not imported into this MVP.
+The user also requested the workflow quality of `champeon492-afk/workshop-scan-bim-viewer`. Adopt its useful interaction patterns within the BIMvsCloud design: Overlay/Scan/Model presets, element categories and focus/isolation, isometric/top/interior views, an upper Z clipping control in project metres, and a keyboard fit shortcut that does not intercept text entry. Clip model, scan and measured overlay consistently and exclude clipped points from picks. Display settings must not alter the saved comparison scope or denominator. A selected element can show counts and within-threshold ratios for its attributed measured samples, explicitly labelled as sampled proximity evidence. Reference statistics, station toggles, RGB display, reverse support heatmaps and full-resolution agreement percentages are not imported into this MVP.

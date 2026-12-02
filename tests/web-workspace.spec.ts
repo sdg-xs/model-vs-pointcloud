@@ -421,8 +421,9 @@ try {
     await dialog.waitFor({ state: "detached" });
   };
   await page.getByRole("heading", { name: "Model & site review" }).waitFor();
+  assert.equal(await page.title(), "BIMvsCloud · Model review");
   assert.equal(await page.getByRole("banner").count(), 0);
-  assert.equal(await page.getByRole("navigation", { name: "HEMY workspace" }).count(), 0);
+  assert.equal(await page.getByRole("navigation").count(), 0);
   assert.equal(await page.locator("iframe").count(), 0);
   assert.equal(await page.locator("input[type=file]").count(), 2);
   assert.equal(await page.getByPlaceholder("IFC path").count(), 0);

@@ -68,7 +68,7 @@ export function FindingsPanel({
               {results.tolerance_mm} mm tolerance
             </span>
             <small>Run {results.id}</small>
-            <small>Engine: {results.engine?.name ?? "Hemyrso (legacy)"}</small>
+            <small>Engine: {results.engine?.name ?? "BIMvsCloud (legacy)"}</small>
             {stats && <small>Min {stats.min.toFixed(2)} | Mean {(stats.sum / distances.length).toFixed(2)} | Max {stats.max.toFixed(2)} mm</small>}
             {bins && <small>Distance distribution (relative to run tolerance): ≤1× {bins[0]} | 1–2× {bins[1]} | 2–4× {bins[2]} | &gt;4× {bins[3]}</small>}
           </div>

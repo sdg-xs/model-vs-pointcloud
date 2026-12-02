@@ -4,7 +4,7 @@ Status: approved for execution on 2026-10-20. The user directed implementation a
 
 ## Product outcome
 
-Build a HEMY-branded web application for BIM and site-scan review, using Imerso's observable workflows as a reference. A coordinator uploads a model and scan, inspects their alignment, runs a scoped comparison, reviews findings and reopens the project in the browser. The product architecture follows this workflow rather than a preferred processing language.
+Build a BIMvsCloud-branded web application for BIM and site-scan review, using Imerso's observable workflows as a reference. A coordinator uploads a model and scan, inspects their alignment, runs a scoped comparison, reviews findings and reopens the project in the browser. The product architecture follows this workflow rather than a preferred processing language.
 
 That Open owns IFC conversion, reusable model assets, model viewing and IFC identity/property access. Application services own projects, scans, analysis jobs and reviewed findings. The existing comparison implementation can remain behind a worker interface while it is useful; it does not dictate the web architecture.
 
@@ -14,7 +14,7 @@ That Open owns IFC conversion, reusable model assets, model viewing and IFC iden
 - Final integration fixes and report are uncommitted. Preserve them before starting migration; preserve the user-supplied, currently untracked `AGENTS.md`.
 - Existing code uses web-ifc for properties, IfcOpenShell for display/analysis meshes, Three.js for rendering, and local filesystem paths for import.
 - The user's latest instruction supersedes the older AGENTS guidance to keep IFC mesh generation in Python. Native React integration is the selected target; the iframe suggestion is optional historical migration advice, not a prerequisite for this step.
-- React/Vite/Tailwind, HEMY styling, and the Rayfin/Entra/OneLake backend direction remain relevant. Rayfin SDK names, generated hooks and available deployment resources have not been verified in this checkout.
+- React/Vite/Tailwind, BIMvsCloud styling, and the Rayfin/Entra/OneLake backend direction remain relevant. Rayfin SDK names, generated hooks and available deployment resources have not been verified in this checkout.
 
 ## Selected approach and alternatives
 

@@ -2,11 +2,11 @@
 
 Inspected repository `champeon492-afk/workshop-scan-bim-viewer` at commit `d7f1bc6f8ba4890d9a95e9de4bdc0869ee6fb35b`, using a read-only shallow Git checkout under `.hemyrso/reference`. Source: [README](https://github.com/champeon492-afk/workshop-scan-bim-viewer/blob/d7f1bc6f8ba4890d9a95e9de4bdc0869ee6fb35b/README.md), [viewer interactions](https://github.com/champeon492-afk/workshop-scan-bim-viewer/blob/d7f1bc6f8ba4890d9a95e9de4bdc0869ee6fb35b/docs/app.js).
 
-The reference is a fixed workshop demonstration with precomputed geometry, scan samples, distance buffers, and statistics. It does not parse arbitrary uploaded IFC/E57 sources. Its full-scan agreement numbers describe a model fitted to that same scan, not independent survey validation. Its bundled reconstructed IFC and tessellation may differ from HEMY's current local input; its metrics must not be reused as Hemyrso measurements.
+The reference is a fixed workshop demonstration with precomputed geometry, scan samples, distance buffers, and statistics. It does not parse arbitrary uploaded IFC/E57 sources. Its full-scan agreement numbers describe a model fitted to that same scan, not independent survey validation. Its bundled reconstructed IFC and tessellation may differ from BIMvsCloud's current local input; its metrics must not be reused as BIMvsCloud measurements.
 
-Adopt interaction patterns through Hemyrso's own implementation, keeping the HEMY design system:
+Adopt interaction patterns through BIMvsCloud's own implementation, keeping the BIMvsCloud design system:
 
-| Pattern | Hemyrso integration |
+| Pattern | BIMvsCloud integration |
 | --- | --- |
 | Overlay, Scan, Model modes | Display presets over existing model/cloud visibility controls |
 | Interior view and height cut | A visible upper Z cut in project metres, applied equally to model, scan, and measured overlay |

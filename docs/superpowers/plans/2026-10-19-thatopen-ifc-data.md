@@ -12,7 +12,7 @@
 
 ## Global constraints
 
-- Current HEMY design template and Poppins assets remain authoritative.
+- Current BIMvsCloud design template and Poppins assets remain authoritative.
 - Keep all runtime requests local. Use script-src self with narrowly scoped wasm-unsafe-eval if required, never broad unsafe-eval.
 - Persist IFC GlobalIds as identities. Do not replace them with parser-local Express IDs.
 - Retain source immutability, E57 station transforms, explicit alignment gate, triangle distances, findings provenance, export, and project persistence.
@@ -26,7 +26,7 @@
 4. The IFC endpoint cannot serve an arbitrary path or stale source.
 5. Non-geometry spatial containers can show properties without corrupting focus or selection.
 
-### Task 1: Local IFC worker and HEMY property navigation
+### Task 1: Local IFC worker and BIMvsCloud property navigation
 
 **Own:** `frontend/`, root package/lock, `hemyrso/app.py`, `tests/test_service.py`, `tests/ui-smoke.mjs`, `tests/ifc-data-smoke.mjs`, README IFC section. Modify existing files only for this extension and review fixes.
 
@@ -36,7 +36,7 @@
 
 - [ ] Write and observe failing endpoint tests for no ready project, active IFC byte identity, foreign Origin, and stale source. Add a real-browser property smoke against a controlled IFC fixture or workshop IFC, verifying local worker/WASM requests and a known GUID roundtrip.
 - [ ] Implement local source route, pinned package, build asset copies, module worker and lifecycle. Open IFC once per project identity, close model and terminate worker on replacement. Surface parser errors separately from scan operations.
-- [ ] Add searchable HEMY-styled spatial tree/element navigation and attributes/property-set/material/type inspector. Highlight/focus rendered elements by exact GUID; preserve original triangle/sample mapping. Selecting an element or a finding queries that GUID. Unknown/absent properties show honest empty states.
+- [ ] Add searchable BIMvsCloud-styled spatial tree/element navigation and attributes/property-set/material/type inspector. Highlight/focus rendered elements by exact GUID; preserve original triangle/sample mapping. Selecting an element or a finding queries that GUID. Unknown/absent properties show honest empty states.
 - [ ] Apply the inspected workshop reference workflow from `docs/research/workshop-reference-workflow.md`: Overlay/Scan/Model presets, category colouring, focus/isolate/show-all, isometric/top/interior camera presets, upper Z clipping in project metres, F-to-fit outside editable controls. Clip physical geometry and picking consistently. Preserve all measured arrays and their scope when changing display controls. Show selected-element sampled proximity counts/ratio with an explicit sampled label, without reusing reference metrics.
 - [ ] Extend existing smoke to exercise tree/viewport linkage and properties without removing prior comparison/review assertions. Run all backend tests, `npm --cache .hemyrso/npm-cache run build`, `npm --cache .hemyrso/npm-cache run test:ui`, and new `test:ifc` script.
 - [ ] Test display modes, clipping, category/isolation and focus without altering the active comparison ID or sample count. Verify F does not intercept editing and clipped geometry cannot be selected.

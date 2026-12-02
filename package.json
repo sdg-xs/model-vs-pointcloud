@@ -1,14 +1,15 @@
 {
-  "name": "hemyrso-local-review",
+  "name": "bimvscloud",
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --config vite.config.ts",
+    "dev": "node frontend/dev.mjs",
     "build": "node frontend/build.mjs",
     "test:ui": "node tests/ui-smoke.mjs",
     "test:ifc": "node tests/ifc-data-smoke.mjs",
     "test:model": "tsx tests/model-pipeline.spec.ts",
     "test:heatmap": "tsx tests/heatmap.spec.ts",
+    "test:dev": "node tests/dev-launcher.spec.mjs",
     "dev:web": "vite --config vite.config.ts",
     "build:web": "vite build --config vite.config.ts",
     "typecheck": "tsc -p web/tsconfig.json",
@@ -35,5 +36,6 @@
     "tsx": "4.20.6",
     "typescript": "5.9.3",
     "vite": "7.3.7"
-  }
+  },
+  "description": "BIM model and point cloud comparison workspace"
 }
