@@ -1,20 +1,27 @@
 import * as THREE from "three";
 import { FragmentsModels } from "@thatopen/fragments";
 import CameraControls from "camera-controls";
+import { createSectionBox } from "./section-box";
+import { createScanTransform } from "./scan-transform";
 import { readArtifact } from "../api/development-client";
 import {
+  fragmentsSourceSettings,
   importerPackages as packages,
   importerSettings as settings,
+  nonPhysicalClasses,
 } from "./config";
 import { heatColours } from '../heatmap/colours';
 import type {
   AnalysisMesh,
+  ModelArtifacts,
   ModelManifest,
   PreparedModelAssets,
   ModelAssetSet,
   ModelRuntime,
   ModelSelection,
   NavigationNode,
+  ScanTransformEvent,
+  ScanTool,
 } from "./contracts";
 export * from "./contracts";
 export async function sha256(blob: Blob): Promise<string> {
@@ -27,9 +34,51 @@ export async function sha256(blob: Blob): Promise<string> {
 }
 // All matrices are column-major, column vectors; IFC engine Y-up -> project Z-up.
 const projectMatrix = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+
+function enableSplatClipping(material: THREE.ShaderMaterial) {
+  // Spark draws projected billboards, not ordinary meshes with a model-view vertex.
+  // Clip their rasterized fragments with the same camera-space planes as the BIM.
+  const inject = (shader: string, chunk: string, before: string) => {
+    const anchor = `#include <${chunk}>`;
+    if (!shader.includes(anchor)) throw Error(`Unsupported Spark shader: missing ${chunk}`);
+    return shader.replaceAll(anchor, `${before}\n${anchor}`);
+  };
+  material.vertexShader = inject(
+    inject(material.vertexShader, "logdepthbuf_pars_vertex", "#include <clipping_planes_pars_vertex>"),
+    "logdepthbuf_vertex",
+    "#if NUM_CLIPPING_PLANES > 0\nvClipPosition = -(inverse(projectionMatrix) * gl_Position).xyz;\n#endif",
+  );
+  material.fragmentShader = inject(
+    inject(material.fragmentShader, "logdepthbuf_pars_fragment", "#include <clipping_planes_pars_fragment>"),
+    "logdepthbuf_fragment", "#include <clipping_planes_fragment>",
+  );
+  material.clipping = true;
+}
+
 const activeImports = new Map<string, () => void>();
+const nonPhysical = new Set(nonPhysicalClasses);
 function aborted() {
   return new DOMException("Model import cancelled", "AbortError");
+}
+/** A .frag (for example from the rvt2frag Revit exporter) is used as converted; an .ifc is converted here. */
+export function isFragmentsFile(file: { name: string }) {
+  return /\.frag$/i.test(file.name);
+}
+type FragmentsModel = Awaited<ReturnType<FragmentsModels["load"]>>;
+/**
+ * Converters may move geometry to the origin (That Open's default COORDINATE_TO_ORIGIN) and store the
+ * shift as the model's coordination matrix. Undoing it restores project coordinates; a rounded rotation
+ * could not be undone exactly, so only exact rigid offsets are accepted.
+ */
+async function fragmentsToProject(model: FragmentsModel) {
+  const values = await model.getCoordinates();
+  const [, , , xx, xy, xz, yx, yy, yz] = values;
+  const xAxis = new THREE.Vector3(xx, xy, xz), yAxis = new THREE.Vector3(yx, yy, yz);
+  if (values.length !== 9 || !values.every(Number.isFinite) ||
+    Math.abs(xAxis.length() - 1) > 1e-9 || Math.abs(yAxis.length() - 1) > 1e-9 || Math.abs(xAxis.dot(yAxis)) > 1e-9)
+    throw Error("Unsupported Fragments coordinate offset: its axes are not exactly orthonormal");
+  const coordination = (await model.getCoordinationMatrix()).clone();
+  return projectMatrix.clone().multiply(coordination.invert());
 }
 export async function importModel(
   file: File,
@@ -39,52 +88,74 @@ export async function importModel(
     onProgress: (p: number) => void;
   },
 ): Promise<PreparedModelAssets> {
-  if (file.size > 256 * 1024 * 1024) throw Error("IFC exceeds 256 MiB limit");
+  const fragmentsSource = isFragmentsFile(file);
   if (options.signal.aborted) throw aborted();
   activeImports.get(options.projectId)?.();
-  const worker = new Worker("/model-import-worker.js", { type: "module" });
+  let worker: Worker | undefined;
   let cancelled = false;
   let rejectPending: (e: unknown) => void = () => {};
   const cancel = () => {
     cancelled = true;
-    worker.terminate();
+    worker?.terminate();
     rejectPending(aborted());
   };
   activeImports.set(options.projectId, cancel);
   options.signal.addEventListener("abort", cancel, { once: true });
   let core: FragmentsModels | undefined;
   try {
-    const ifc = new Blob([await file.arrayBuffer()]);
-    const sourceSha256 = await sha256(ifc);
+    const source = new File([await file.arrayBuffer()], file.name);
+    const sourceSha256 = await sha256(source);
+    const importer = { packages, settings: fragmentsSource ? fragmentsSourceSettings : settings };
     const modelVersionId = await sha256(
-      new Blob([sourceSha256 + JSON.stringify({ packages, settings })]),
+      new Blob([sourceSha256 + JSON.stringify(importer)]),
     );
     if (cancelled) throw aborted();
-    const converted: any = await new Promise((resolve, reject) => {
-      rejectPending = reject;
-      worker.onerror = (e) => reject(Error(e.message));
-      worker.onmessage = ({ data }) => {
-        if (data.error) reject(Error(data.error));
-        else if (data.fragments) resolve(data);
-        else options.onProgress(Math.min(0.8, data.progress * 0.8));
+    let converted: {
+      fragments: Uint8Array<ArrayBuffer>;
+      units: ModelManifest["sourceUnits"];
+      candidates: { guid: string; type: number }[];
+    };
+    if (fragmentsSource) {
+      // Fragments geometry is already in metres; the original IFC length unit is not stored in the file.
+      converted = {
+        fragments: new Uint8Array(await source.arrayBuffer()),
+        units: { name: "METRE", metresPerUnit: 1 },
+        candidates: [],
       };
-      ifc.arrayBuffer().then((bytes) =>
-        worker.postMessage({
-          bytes: new Uint8Array(bytes),
-          id: modelVersionId,
-        }),
-      );
-    });
-    worker.terminate();
+    } else {
+      const conversion = worker = new Worker("/model-import-worker.js", { type: "module" });
+      converted = await new Promise((resolve, reject) => {
+        rejectPending = reject;
+        conversion.onerror = (e) => reject(Error(e.message));
+        conversion.onmessage = ({ data }) => {
+          if (data.error) reject(Error(data.error));
+          else if (data.fragments) resolve(data);
+          else options.onProgress(Math.min(0.8, data.progress * 0.8));
+        };
+        source.arrayBuffer().then((bytes) =>
+          conversion.postMessage({
+            bytes: new Uint8Array(bytes),
+            id: modelVersionId,
+          }),
+        );
+      });
+      conversion.terminate();
+    }
     if (cancelled) throw aborted();
-    const fragments = new Blob([converted.fragments]);
-    if (fragments.size > 256 * 1024 * 1024)
-      throw Error("Fragments exceeds 256 MiB limit");
+    const fragments = fragmentsSource ? source : new Blob([converted.fragments]);
     core = new FragmentsModels("/fragments-worker.mjs", { maxWorkers: 2 });
-    const model = await core.load(converted.fragments, {
-      modelId: modelVersionId,
-      camera: new THREE.PerspectiveCamera(),
-    });
+    let model: FragmentsModel;
+    try {
+      model = await core.load(converted.fragments, {
+        modelId: modelVersionId,
+        camera: new THREE.PerspectiveCamera(),
+      });
+    } catch (error) {
+      if (!fragmentsSource || cancelled) throw error;
+      throw Error(`Not a readable That Open Fragments file: ${(error as Error)?.message ?? error}`);
+    }
+    if (cancelled) throw aborted();
+    const modelToProject = fragmentsSource ? await fragmentsToProject(model) : projectMatrix.clone();
     const ids = await model.getItemsIdsWithGeometry();
     const guids = await model.getGuidsByLocalIds(ids);
     const props = await model.getItemsData(ids, { attributesDefault: true });
@@ -102,6 +173,7 @@ export async function importModel(
       indices: number[] = [],
       triangleElements: number[] = [];
     const warnings: string[] = [];
+    const excluded: Record<string, number> = {};
     const min = [Infinity, Infinity, Infinity],
       max = [-Infinity, -Infinity, -Infinity];
     for (let start = 0; start < order.length; start += 100) {
@@ -118,6 +190,11 @@ export async function importModel(
         const type = String(
           data?._category?.value ?? data?._category ?? "UNKNOWN",
         );
+        // The IFC path never converts these; a third-party .frag may contain them.
+        if (nonPhysical.has(type.toUpperCase())) {
+          excluded[type] = (excluded[type] ?? 0) + 1;
+          continue;
+        }
         const elementIndex = elements.length;
         elements.push({
           guid: item.guid,
@@ -127,7 +204,7 @@ export async function importModel(
         for (const g of geometries[i] ?? []) {
           if (!g.positions || !g.indices)
             throw Error("Full-resolution geometry missing for " + item.guid);
-          const transform = projectMatrix
+          const transform = modelToProject
             .clone()
             .multiply(new THREE.Matrix4().copy(g.transform));
           const offset = positions.length / 3;
@@ -157,13 +234,24 @@ export async function importModel(
         warnings.push(
           `Represented IFC entity has no converted geometry: ${c.guid} (IFC type ${c.type})`,
         );
+    if (fragmentsSource) {
+      warnings.push(
+        "Fragments source: tessellation, placement precision and converted IFC classes were fixed by the program that " +
+          "produced this file, and IFC entities it did not convert cannot be detected. Import the IFC for Hemyrso's " +
+          "full-precision conversion.",
+      );
+      for (const [type, count] of Object.entries(excluded))
+        warnings.push(
+          `Non-physical ${type} items excluded from comparison (still drawn in the viewer): ${count}`,
+        );
+    }
     const p = new Float64Array(positions),
       ix = new Uint32Array(indices),
       te = new Uint32Array(triangleElements);
     const mesh = new Blob([p.buffer, ix.buffer, te.buffer]);
-    if (mesh.size > 256 * 1024 * 1024)
-      throw Error("Analysis mesh exceeds 256 MiB limit");
-    const files = { ifc, fragments, mesh };
+    const files: ModelArtifacts<Blob> = fragmentsSource
+      ? { fragments, mesh }
+      : { ifc: source, fragments, mesh };
     const artifacts: any = {};
     for (const [key, blob] of Object.entries(files))
       artifacts[key] = { sha256: await sha256(blob), byteLength: blob.size };
@@ -173,10 +261,11 @@ export async function importModel(
       schemaVersion: 1,
       projectId: options.projectId,
       modelVersionId,
+      sourceFormat: fragmentsSource ? "fragments" : "ifc",
       sourceSha256,
-      importer: { packages, settings },
+      importer,
       sourceUnits: converted.units,
-      modelToProject: projectMatrix.toArray(),
+      modelToProject: modelToProject.toArray(),
       bounds: { min, max },
       elements,
       warnings,
@@ -207,7 +296,7 @@ export async function importModel(
     options.onProgress(1);
     return { kind: "prepared", manifest, files };
   } finally {
-    worker.terminate();
+    worker?.terminate();
     await core?.dispose();
     options.signal.removeEventListener("abort", cancel);
     if (activeImports.get(options.projectId) === cancel)
@@ -266,12 +355,24 @@ export async function loadModel(
     surface = undefined;
   };
   const listeners = new Set<(s: ModelSelection) => void>();
-  const display = { model: true, scan: true, results: true, pointSize: 0.025 };
+  const scanListeners = new Set<(event: ScanTransformEvent) => void>();
+  const display = { model: true, scan: true, results: true, splat: true, pointSize: 0.025 };
+  let splat: import("@sparkjsdev/spark").SplatMesh | undefined;
+  let spark: import("@sparkjsdev/spark").SparkRenderer | undefined;
+  let splatRequest = 0;
+  const disposeSplat = () => {
+    splat?.removeFromParent();
+    splat?.dispose();
+    splat = undefined;
+  };
   let alignment: number[] = new THREE.Matrix4().toArray();
+  let scanAnchor = new THREE.Vector3();
   const owned: {
     renderer?: THREE.WebGLRenderer;
     controls?: CameraControls;
     observer?: ResizeObserver;
+    section?: ReturnType<typeof createSectionBox>;
+    scanTransform?: ReturnType<typeof createScanTransform>;
     removePick?: () => void;
   } = {};
   const dispose = async () => {
@@ -281,7 +382,12 @@ export async function loadModel(
     owned.observer?.disconnect();
     owned.removePick?.();
     owned.controls?.dispose();
+    owned.section?.dispose();
+    owned.scanTransform?.dispose();
     disposeSurface();
+    splatRequest++;
+    disposeSplat();
+    spark?.dispose();
     for (const points of [scan, results]) {
       points?.geometry.dispose();
       (points?.material as THREE.Material | undefined)?.dispose();
@@ -293,6 +399,7 @@ export async function loadModel(
       owned.renderer?.forceContextLoss();
       owned.renderer?.domElement.remove();
       listeners.clear();
+      scanListeners.clear();
     }
   };
   // Initialization owns every resource until the complete runtime is returned.
@@ -313,13 +420,29 @@ export async function loadModel(
     const controls = owned.controls = new CameraControls(camera, renderer.domElement);
     const clock = new THREE.Clock();
     const clipping: THREE.Plane[] = [];
+    renderer.clippingPlanes = clipping;
+    const min = new THREE.Vector3().fromArray(assets.manifest.bounds.min),
+      max = new THREE.Vector3().fromArray(assets.manifest.bounds.max);
+    const box = new THREE.Box3(min, max);
+    const center = box.getCenter(new THREE.Vector3()),
+      radius = Math.max(box.getSize(new THREE.Vector3()).length(), 1);
+    // GPU transforms are float32: at northing 6.6e6 they resolve only 0.5 m, which bands and jitters Gaussian
+    // splats. Everything is drawn relative to this whole-metre origin, subtracted in float64. The runtime API
+    // (selection points, clip planes, section box, heat-map data) stays in project metres.
+    const origin = center.clone().round();
+    const section = owned.section = createSectionBox(scene, camera, renderer.domElement, origin, assets.manifest.bounds, clipping);
+    const shift = new THREE.Matrix4().makeTranslation(-origin.x, -origin.y, -origin.z);
+    const sceneCenter = center.clone().sub(origin);
     let model: Awaited<ReturnType<FragmentsModels["load"]>>;
     model = await core.load(await frag.arrayBuffer(), {
       modelId: assets.manifest.modelVersionId,
       camera,
       clippingPlanes: clipping,
     });
-    model.object.applyMatrix4(projectMatrix);
+    const modelToProject = new THREE.Matrix4().fromArray(assets.manifest.modelToProject);
+    model.object.applyMatrix4(modelToProject);
+    model.object.applyMatrix4(shift);
+    model.object.updateMatrixWorld(true);
     scene.add(model.object);
     await core.update(true);
     const ids = await model.getItemsIdsWithGeometry();
@@ -328,11 +451,6 @@ export async function loadModel(
     const allGuids = await model.getGuidsByLocalIds(allIds);
     const idByGuid = new Map(allGuids.flatMap((g, i) => g ? [[g, allIds[i]] as const] : []));
     const renderedIds = new Set(ids);
-    const min = new THREE.Vector3().fromArray(assets.manifest.bounds.min),
-      max = new THREE.Vector3().fromArray(assets.manifest.bounds.max);
-    const box = new THREE.Box3(min, max);
-    const center = box.getCenter(new THREE.Vector3()),
-      radius = Math.max(box.getSize(new THREE.Vector3()).length(), 1);
     const resize = () => {
       const w = Math.max(host.clientWidth, 1),
         h = Math.max(host.clientHeight, 1);
@@ -361,13 +479,23 @@ export async function loadModel(
     };
     async function fit() {
       ensure();
+      const visiblePoints = new THREE.Box3();
+      if (!display.model) {
+        for (const layer of [scan, results]) {
+          if (layer?.visible) visiblePoints.expandByObject(layer);
+        }
+        if (splat?.visible)
+          visiblePoints.union(splat.getBoundingBox(true).applyMatrix4(splat.matrixWorld));
+      }
+      const target = visiblePoints.isEmpty() ? sceneCenter : visiblePoints.getCenter(new THREE.Vector3());
+      const distance = visiblePoints.isEmpty() ? radius : Math.max(visiblePoints.getSize(new THREE.Vector3()).length(), 1);
       await controls.setLookAt(
-        center.x + radius,
-        center.y - radius,
-        center.z + radius,
-        center.x,
-        center.y,
-        center.z,
+        target.x + distance,
+        target.y - distance,
+        target.z + distance,
+        target.x,
+        target.y,
+        target.z,
         false,
       );
       await core.update(true);
@@ -375,6 +503,7 @@ export async function loadModel(
     const tick = () => {
       if (disposed) return;
       controls.update(clock.getDelta());
+      section.sizeGrips();
       void core.update();
       renderer.render(scene, camera);
       frame = requestAnimationFrame(tick);
@@ -387,15 +516,25 @@ export async function loadModel(
       points.geometry.dispose();
       (points.material as THREE.Material).dispose();
     };
+    // Layers drawn in the scan frame are placed by the scan-to-project matrix, then moved to the render origin.
+    const place = (layer: THREE.Object3D, matrix: ArrayLike<number>) => {
+      layer.matrix.fromArray(matrix).premultiply(shift);
+      if (layer === scan) layer.matrix.multiply(new THREE.Matrix4().makeTranslation(scanAnchor.x, scanAnchor.y, scanAnchor.z));
+      layer.matrixAutoUpdate = false;
+      layer.updateMatrixWorld(true);
+    };
+    // Scan points stay in the scan frame. Result points are project metres, so the origin is removed in
+    // float64 before the float32 cast; casting first would quantise them to 0.5 m at northing 6.6e6.
     const points = (data: {
       positions: Float32Array | Float64Array;
       colors?: Float32Array;
-    }) => {
+    }, projectMetres: boolean) => {
+      const offset = projectMetres ? origin.toArray() : scanAnchor.toArray();
+      const positions = new Float32Array(data.positions.length);
+      for (let i = 0; i < positions.length; i++)
+        positions[i] = data.positions[i] - offset[i % 3];
       const g = new THREE.BufferGeometry();
-      g.setAttribute(
-        "position",
-        new THREE.BufferAttribute(new Float32Array(data.positions), 3),
-      );
+      g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
       if (data.colors)
         g.setAttribute("color", new THREE.BufferAttribute(data.colors, 3));
       const p = new THREE.Points(
@@ -409,6 +548,49 @@ export async function loadModel(
       scene.add(p);
       return p;
     };
+    let scanPicking = false;
+    let scanSelected = false;
+    let scanTool: ScanTool | null = null;
+    let initialAlignment = alignment.slice();
+    const updateScanHighlight = () => {
+      if (scan) {
+        const material = scan.material as THREE.PointsMaterial;
+        material.color.set(scanSelected ? 0xffb03b : material.vertexColors ? 0xffffff : 0x6ad4e0);
+      }
+      splat?.recolor.setRGB(1, scanSelected ? 0.65 : 1, scanSelected ? 0.25 : 1);
+    };
+    const emitScan = (event: ScanTransformEvent) => scanListeners.forEach(listener => listener(event));
+    const scanCenter = () => {
+      if (!scan) throw Error("Scan preview is not ready");
+      scan.geometry.computeBoundingBox();
+      if (!scan.geometry.boundingBox || scan.geometry.boundingBox.isEmpty()) throw Error("Scan preview is empty");
+      return scan.geometry.boundingBox.clone().applyMatrix4(scan.matrixWorld).getCenter(new THREE.Vector3());
+    };
+    const showScanTool = () => scanTransform.show(scanSelected ? scanTool : null, scanSelected && scanTool ? scanCenter() : undefined);
+    const deltaAlignment = (delta: THREE.Matrix4) =>
+      shift.clone().invert().multiply(delta).multiply(shift).multiply(new THREE.Matrix4().fromArray(initialAlignment)).toArray();
+    const scanTransform = owned.scanTransform = createScanTransform(scene, camera, renderer.domElement, {
+      start() {
+        initialAlignment = alignment.slice();
+        emitScan({ type: "start" });
+      },
+      change(delta) {
+        const matrix = deltaAlignment(delta);
+        for (const layer of [scan, splat]) if (layer) place(layer, matrix);
+      },
+      commit(delta) {
+        const matrix = deltaAlignment(delta);
+        if (matrix.every((value, i) => Math.abs(value - initialAlignment[i]) < 1e-10)) {
+          emitScan({ type: "cancel" });
+        } else {
+          emitScan({ type: "commit", matrix });
+        }
+      },
+      cancel() {
+        for (const layer of [scan, splat]) if (layer) place(layer, initialAlignment);
+        if (!disposed) emitScan({ type: "cancel" });
+      },
+    });
     const runtime: ModelRuntime = {
       async getNavigation() {
         ensure();
@@ -447,8 +629,9 @@ export async function loadModel(
         const bounds = new THREE.Box3();
         for (const g of geometry[0])
           if (g.positions) {
-            const matrix = projectMatrix
+            const matrix = shift
               .clone()
+              .multiply(modelToProject)
               .multiply(new THREE.Matrix4().copy(g.transform));
             for (let i = 0; i < g.positions.length; i += 3)
               bounds.expandByPoint(
@@ -476,16 +659,14 @@ export async function loadModel(
         for (const child of surface?.children ?? []) child.visible = guid === null || child.userData.guid === guid;
         await core.update(true);
       },
-      async setClip(z) {
+      async setSectionBox(bounds) {
         ensure();
-        clipping.splice(
-          0,
-          clipping.length,
-          ...(z === null
-            ? []
-            : [new THREE.Plane(new THREE.Vector3(0, 0, -1), z)]),
-        );
-        renderer.clippingPlanes = clipping;
+        section.setBounds(bounds);
+        await core.update(true);
+      },
+      async setSectionTool(tool, interactive = true) {
+        ensure();
+        section.setTool(tool, interactive);
         await core.update(true);
       },
       getAnalysisMesh() {
@@ -503,6 +684,32 @@ export async function loadModel(
         listeners.add(callback);
         return () => listeners.delete(callback);
       },
+      onScanTransform(callback) {
+        ensure();
+        scanListeners.add(callback);
+        return () => scanListeners.delete(callback);
+      },
+      selectScan(enabled) {
+        ensure();
+        scanPicking = enabled;
+        scanSelected = false;
+        scanTool = null;
+        updateScanHighlight();
+        showScanTool();
+      },
+      selectScanFromList() {
+        ensure();
+        if (!scan) throw Error("Scan preview is not ready");
+        scanPicking = false;
+        scanSelected = true;
+        updateScanHighlight();
+        emitScan({ type: "selected" });
+      },
+      setScanTool(tool) {
+        ensure();
+        scanTool = tool;
+        showScanTool();
+      },
       async getProperties(guid) {
         ensure();
         return (
@@ -514,29 +721,65 @@ export async function loadModel(
       },
       setScan(data) {
         ensure();
-        disposePoints(scan);
-        scan = data ? points(data) : undefined;
-        if (scan) scan.visible = display.scan;
-        if (scan) {
-          scan.matrix.fromArray(data?.matrix ?? alignment);
-          scan.matrixAutoUpdate = false;
+        scanTransform.show(null);
+        if (!data) {
+          scanSelected = false;
+          scanTool = null;
         }
+        disposePoints(scan);
+        scanAnchor = data?.positions.length ? new THREE.Vector3().fromArray(data.positions).round() : new THREE.Vector3();
+        scan = data ? points(data, false) : undefined;
+        if (scan) {
+          scan.visible = display.scan;
+          place(scan, data?.matrix ?? alignment);
+          if (scanSelected && scanTool) showScanTool();
+        }
+        updateScanHighlight();
       },
       setAlignment(matrix) {
         ensure();
         if (matrix.length !== 16 || !matrix.every(Number.isFinite))
           throw Error("Alignment requires finite column-major 4x4 matrix");
         alignment = matrix.slice();
-        if (scan) {
-          scan.matrix.fromArray(matrix);
-          scan.matrixAutoUpdate = false;
-          scan.updateMatrixWorld(true);
+        for (const layer of [scan, splat]) if (layer) place(layer, matrix);
+        if (scanSelected && scanTool) showScanTool();
+      },
+      async setSplat(file) {
+        ensure();
+        const request = ++splatRequest;
+        disposeSplat();
+        if (!file) return null;
+        const { SparkRenderer, SplatMesh } = await import("@sparkjsdev/spark");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (disposed || request !== splatRequest) return null;
+        if (!spark) {
+          spark = new SparkRenderer({ renderer });
+          enableSplatClipping(spark.material);
+          scene.add(spark);
         }
+        // Float32 centres: the default float16 storage snaps a 30 m scan to ~1.6 cm steps and can stripe.
+        const next = new SplatMesh({ fileBytes: bytes, fileName: file.name, extSplats: true });
+        try {
+          await next.initialized;
+        } catch (error) {
+          next.dispose();
+          throw error;
+        }
+        if (disposed || request !== splatRequest) {
+          next.dispose();
+          return null;
+        }
+        next.visible = display.splat;
+        scene.add(next);
+        place(next, alignment);
+        splat = next;
+        updateScanHighlight();
+        return { count: next.splats?.getNumSplats() ?? 0 };
       },
       setResults(data) {
         ensure();
         disposePoints(results);
-        results = data ? points(data) : undefined;
+        results = data ? points(data, true) : undefined;
         if (results) results.visible = display.results;
       },
       setSurfaceHeatmap(data, toleranceMm) {
@@ -568,7 +811,7 @@ export async function loadModel(
           geometry.setAttribute('color',new THREE.BufferAttribute(c,3));
           const material=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide,toneMapped:false});
           const object=new THREE.Mesh(geometry,material);
-          object.position.copy(anchor);
+          object.position.copy(anchor).sub(origin);
           object.userData.guid=mesh.elements[element].guid;
           object.visible=isolatedGuid===null || isolatedGuid===object.userData.guid;
           surface.add(object);
@@ -588,6 +831,7 @@ export async function loadModel(
         if (scan && options.scan !== undefined) scan.visible = options.scan;
         if (results && options.results !== undefined)
           results.visible = options.results;
+        if (splat && options.splat !== undefined) splat.visible = options.splat;
         for (const p of [scan, results])
           if (p && options.pointSize)
             (p.material as THREE.PointsMaterial).size = options.pointSize;
@@ -604,14 +848,14 @@ export async function loadModel(
                 : view === "interior"
                   ? new THREE.Vector3(0.1, -0.1, 0.05)
                   : new THREE.Vector3(1, -1, 1);
-        const eye = center.clone().addScaledVector(direction, radius);
+        const eye = sceneCenter.clone().addScaledVector(direction, radius);
         await controls.setLookAt(
           eye.x,
           eye.y,
           eye.z,
-          center.x,
-          center.y,
-          center.z,
+          sceneCenter.x,
+          sceneCenter.y,
+          sceneCenter.z,
           false,
         );
         await core.update(true);
@@ -654,23 +898,52 @@ export async function loadModel(
     }
     async function pick(event: MouseEvent) {
       if (disposed) return;
-      if (surface) {
-        if (!surface.visible) return;
+      let scanHit: THREE.Intersection | undefined;
+      if ((scanPicking || scanSelected) && scan) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, 1 - (event.clientY - rect.top) / rect.height * 2), camera);
+        const candidates = splat?.visible ? [splat] : scan?.visible ? [scan] : [];
+        raycaster.params.Points!.threshold = Math.max(radius / 500, 0.02);
+        scanHit = raycaster.intersectObjects(candidates).find(item => clipping.every(plane => plane.distanceToPoint(item.point) >= 0));
+      }
+      let modelHit: { guid: string; point: THREE.Vector3 } | undefined;
+      if (display.model && surface?.visible) {
         const rect=renderer.domElement.getBoundingClientRect();
         const raycaster=new THREE.Raycaster();
         raycaster.setFromCamera(new THREE.Vector2((event.clientX-rect.left)/rect.width*2-1,-(event.clientY-rect.top)/rect.height*2+1),camera);
         const hit=raycaster.intersectObjects(surface.children).find(hit=>hit.object.visible && clipping.every(plane=>plane.distanceToPoint(hit.point)>=0));
-        if (hit) await selectGuid(hit.object.userData.guid,hit.point.toArray());
-        return;
+        if (hit) modelHit = {guid: hit.object.userData.guid, point: hit.point};
+      } else if (display.model && !surface) {
+        const result = await model.raycast({
+          camera,
+          mouse: new THREE.Vector2(event.clientX, event.clientY),
+          dom: renderer.domElement,
+        });
+        if (result && !disposed && display.model) {
+          const guid = guids[ids.indexOf(result.localId)];
+          if (guid) modelHit = {guid, point: result.point};
+        }
       }
-      const result = await model.raycast({
-        camera,
-        mouse: new THREE.Vector2(event.clientX, event.clientY),
-        dom: renderer.domElement,
-      });
-      if (result && !disposed) {
-        const guid = guids[ids.indexOf(result.localId)];
-        if (guid) await selectGuid(guid, result.point.toArray());
+      if (disposed) return;
+      if (scanHit && (scanPicking || scanSelected) &&
+          (!modelHit || scanHit.distance < camera.position.distanceTo(modelHit.point))) {
+        if (!scanSelected) {
+          scanPicking = false;
+          scanSelected = true;
+          updateScanHighlight();
+          emitScan({ type: "selected" });
+        }
+      } else if (modelHit) {
+        if (scanSelected) {
+          scanSelected = false;
+          scanPicking = true;
+          scanTool = null;
+          updateScanHighlight();
+          showScanTool();
+          emitScan({ type: "deselected" });
+        }
+        await selectGuid(modelHit.guid, modelHit.point.clone().add(origin).toArray());
       }
     }
     renderer.domElement.addEventListener("click", pick);

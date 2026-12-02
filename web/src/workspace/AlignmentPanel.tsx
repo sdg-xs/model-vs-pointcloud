@@ -2,34 +2,35 @@ import { useState } from "react";
 export type Pair = { scan: number[]; model: number[] };
 export function AlignmentPanel({
   available,
-  confirmed,
   busy,
+  locked,
+  headerOffset,
   onSolve,
   onReset,
-  onConfirm,
 }: {
   available: boolean;
-  confirmed: boolean;
   busy: boolean;
+  locked: boolean;
+  headerOffset?: number[] | null;
   onSolve: (pairs: Pair[]) => void;
   onReset: () => void;
-  onConfirm: () => void;
 }) {
   const [values, setValues] = useState(
     Array.from({ length: 3 }, () => Array(6).fill("0")),
   );
   return (
-    <section className="panel">
-      <h2>
-        Alignment{" "}
-        <span className={confirmed ? "badge good" : "badge"}>
-          {confirmed ? "Confirmed" : "Unconfirmed"}
-        </span>
-      </h2>
+    <details>
+      <summary>Advanced alignment</summary>
       <p className="muted">
-        Three non-collinear point pairs in project metres. Check the overlay
-        before confirming.
+        Enter three non-collinear point pairs in project metres. Unlock the scan before making changes.
       </p>
+      {headerOffset && (
+        <p className="muted" data-testid="header-offset">
+          Placed from the PLY header offset (
+          {headerOffset.map((v) => v.toFixed(3)).join(", ")} m). Check the
+          overlay before confirming.
+        </p>
+      )}
       <div className="pair-grid">
         <span>Scan X / Y / Z</span>
         <span>Model X / Y / Z</span>
@@ -41,6 +42,7 @@ export function AlignmentPanel({
                 aria-label={`Pair ${i + 1} ${j < 3 ? "scan" : "model"} ${"XYZ"[j % 3]}`}
                 type="number"
                 step="any"
+                disabled={locked || busy}
                 value={v}
                 onChange={(e) =>
                   setValues((old) =>
@@ -58,7 +60,7 @@ export function AlignmentPanel({
       </div>
       <div className="button-row">
         <button
-          disabled={!available || busy}
+          disabled={!available || busy || locked}
           onClick={() =>
             onSolve(
               values.map((r) => ({
@@ -70,17 +72,10 @@ export function AlignmentPanel({
         >
           Solve pairs
         </button>
-        <button disabled={!available || busy} onClick={onReset}>
-          Reset
-        </button>
-        <button
-          className="primary"
-          disabled={!available || busy || confirmed}
-          onClick={onConfirm}
-        >
-          Confirm alignment
+        <button disabled={!available || busy || locked} onClick={onReset}>
+          Reset alignment
         </button>
       </div>
-    </section>
+    </details>
   );
 }

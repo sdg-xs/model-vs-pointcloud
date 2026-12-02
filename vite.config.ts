@@ -37,12 +37,17 @@ export default defineConfig({
         });
         const heatmap=await build({entryPoints:['web/src/heatmap/support-worker.ts'],bundle:true,format:'esm',write:false,target:'es2022'});
         this.emitFile({type:'asset',fileName:'heatmap-worker.js',source:heatmap.outputFiles[0].contents});
+        const scanPoints = await build({entryPoints:['web/src/model/scan-points-worker.ts'],bundle:true,format:'esm',write:false,target:'es2022'});
+        this.emitFile({type:'asset',fileName:'scan-points-worker.js',source:scanPoints.outputFiles[0].contents});
       },
       configureServer(server) {
         server.middlewares.use(async (req, res, next) => {
           const url = req.url?.split("?")[0] ?? "";
           try {
-            if (url === '/heatmap-worker.js') {
+            if (url === '/scan-points-worker.js') {
+              const result=await build({entryPoints:['web/src/model/scan-points-worker.ts'],bundle:true,format:'esm',write:false,target:'es2022'});
+              res.setHeader('Content-Type','application/javascript');res.end(result.outputFiles[0].contents);
+            } else if (url === '/heatmap-worker.js') {
               const result=await build({entryPoints:['web/src/heatmap/support-worker.ts'],bundle:true,format:'esm',write:false,target:'es2022'});
               res.setHeader('Content-Type','application/javascript');res.end(result.outputFiles[0].contents);
             } else if (url === "/model-import-worker.js") {

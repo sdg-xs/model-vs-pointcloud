@@ -254,7 +254,7 @@ let project = null,
   resultFailure = false;
 const job = () => ({
   status: running ? "running" : project ? "ready" : "idle",
-  stage: running ? "Decoding E57 station 1" : "Ready",
+  stage: running ? "Decoding Gaussian centres 0-100 of 100" : "Ready",
   error: null,
 });
 await page.context().route("**/api/**", async (route) => {
@@ -269,7 +269,7 @@ await page.context().route("**/api/**", async (route) => {
       job: job(),
       defaults: {
         ifc_path: "model.ifc",
-        e57_path: "scan.e57",
+        scan_path: "scan.ply",
         output_dir: "local-project",
       },
     };
@@ -386,7 +386,7 @@ try {
   await page
     .getByRole("button", { name: "Import sources", exact: true })
     .click();
-  await page.getByRole("status").filter({ hasText: "Decoding E57" }).waitFor();
+  await page.getByRole("status").filter({ hasText: "Decoding Gaussian centres" }).waitFor();
   await page
     .getByText("Preview: 3 of 100 valid points", { exact: false })
     .waitFor();

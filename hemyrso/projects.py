@@ -31,6 +31,15 @@ def alignment(revision=0):
     return dict(matrix=np.eye(4).tolist(), confirmed=False, revision=revision, residuals_mm=[], rms_mm=None)
 
 
+def offset_alignment(offset, revision):
+    """Unconfirmed translation proposed by a PLY header offset; the user still checks and confirms it."""
+    proposal = alignment(revision)
+    for axis, value in enumerate(offset):
+        proposal['matrix'][axis][3] = float(value)
+    proposal.update(source='ply-header-offset', offset=[float(value) for value in offset])
+    return proposal
+
+
 class ProjectError(ValueError):
     def __init__(self, detail, code=400):
         super().__init__(detail)
@@ -38,9 +47,9 @@ class ProjectError(ValueError):
 
 
 class ProjectStore:
-    def __init__(self, root, import_ifc=geometry.load_ifc, import_e57=geometry.load_e57):
+    def __init__(self, root, import_ifc=geometry.load_ifc, import_scan=geometry.load_splat_ply):
         self.root = Path(root).resolve()
-        self.import_ifc, self.import_e57 = import_ifc, import_e57
+        self.import_ifc, self.import_scan = import_ifc, import_scan
         self.project = None
         self.job = dict(status='idle', stage='Select a project', error=None)
         self.model = self.scan = None
@@ -142,15 +151,17 @@ class ProjectStore:
         raise ProjectError(self.job['error'], 409)
 
     def state(self):
+        from . import c2m
         with self.guard:
             project = copy.deepcopy(self.project)
             if project:
-                project = {key: project[key] for key in ('id', 'name', 'status', 'output_dir', 'ifc_path', 'e57_path',
+                project = {key: project[key] for key in ('id', 'name', 'status', 'output_dir', 'ifc_path', 'scan_path',
                            'model_summary', 'scan_summary', 'alignment', 'runs', 'active_run', 'findings')}
-            return dict(project=project, job=copy.deepcopy(self.job), defaults=dict(
-                ifc_path=str(self.root / 'workshop-scan-bim-viewer/workshop.ifc'),
-                e57_path=str(self.root / 'workshop-scan-bim-viewer/workshop.e57'),
-                output_dir=str(self.root / '.hemyrso/workshop')))
+            return dict(project=project, job=copy.deepcopy(self.job),
+                measurementEngine=dict(name='CCCoreLib C2M', available=c2m.worker_path().is_file(), automaticSampling=True, fullScanC2M=True), defaults=dict(
+                ifc_path=str(self.root / 'test_files/BS17-IFC.ifc'),
+                scan_path=str(self.root / 'test_files/BS17-PLY-aligned.ply'),
+                output_dir=str(self.root / '.hemyrso/bs17')))
 
     def stage(self, message):
         with self.guard:
@@ -188,11 +199,11 @@ class ProjectStore:
             raise
         return dict(job=copy.deepcopy(self.job))
 
-    def create(self, ifc_path, e57_path, output_dir):
+    def create(self, ifc_path, scan_path, output_dir):
         with self.guard:
             self.idle()
-            sources = [self.path(ifc_path), self.path(e57_path)]
-            for path, suffix in zip(sources, ['.ifc', '.e57']):
+            sources = [self.path(ifc_path), self.path(scan_path)]
+            for path, suffix in zip(sources, ['.ifc', '.ply']):
                 if path.suffix.lower() != suffix or not path.is_file():
                     raise ProjectError(f'Select a readable {suffix} source file: {path}')
                 with path.open('rb'):
@@ -203,22 +214,22 @@ class ProjectStore:
             self.acquire(directory)
             self.model = self.scan = None
             self.project = dict(schema_version=1, id=str(uuid4()), name=sources[0].stem,
-                output_dir=str(directory), ifc_path=str(sources[0]), e57_path=str(sources[1]),
+                output_dir=str(directory), ifc_path=str(sources[0]), scan_path=str(sources[1]),
                 sources={}, status='importing', model_summary=None, scan_summary=None,
                 artifacts={}, alignment=alignment(), runs=[], active_run=None, findings=[])
             project = self.project
             def work(token):
                 self.stage('Hashing source files')
-                identities = {key: identity(path) for key, path in zip(['ifc', 'e57'], sources)}
+                identities = {key: identity(path) for key, path in zip(['ifc', 'scan'], sources)}
                 try:
                     model = self.import_ifc(str(sources[0]), progress=self.stage)
                 except Exception as error:
                     raise ValueError(f'IFC {sources[0]}: {error}') from error
                 try:
-                    scan = self.import_e57(str(sources[1]), progress=self.stage)
+                    scan = self.import_scan(str(sources[1]), progress=self.stage)
                 except Exception as error:
-                    raise ValueError(f'E57 {sources[1]}: {error}') from error
-                if identities != {key: identity(path) for key, path in zip(['ifc', 'e57'], sources)}:
+                    raise ValueError(f'PLY {sources[1]}: {error}') from error
+                if identities != {key: identity(path) for key, path in zip(['ifc', 'scan'], sources)}:
                     raise ValueError('Source files changed during import; choose a new project and retry')
                 with self.guard:
                     if self.project is not project or self.active_job is not token:
@@ -230,6 +241,8 @@ class ProjectStore:
                     self.project['artifacts'] = dict(model=self.save_arrays('model', model, ['vertices', 'faces', 'triangle_elements']),
                         scan=self.save_arrays('scan', scan, ['points']))
                     self.project['conversion'] = dict(units='metres', converter='legacy-ifcopenshell', scan_voxel_m=scan['voxel_m'], scan_max_points=scan['max_points'])
+                    if scan.get('header_offset'):
+                        self.project['alignment'] = offset_alignment(scan['header_offset'], self.project['alignment']['revision'] + 1)
                     self.model, self.scan = model, scan
                     self.project['status'] = 'ready'
             return self.submit('Starting import', work)
@@ -259,7 +272,7 @@ class ProjectStore:
                     project['status'] = 'interrupted'
                 self.save()
             try:
-                same = project['sources'] == {key: identity(self.path(project[key + '_path'])) for key in ['ifc', 'e57']}
+                same = project['sources'] == {key: identity(self.path(project[key + '_path'])) for key in ['ifc', 'scan']}
             except OSError:
                 same = False
             if project['status'] == 'ready' and not same:
@@ -292,6 +305,18 @@ class ProjectStore:
             self.save()
             return self.project['alignment']
 
+    def set_alignment_matrix(self, matrix):
+        with self.guard:
+            self.idle()
+            self.ready()
+            validated = geometry._matrix(matrix)
+            updated = alignment(self.project['alignment']['revision'] + 1)
+            updated.update(matrix=validated.tolist(), source='manual-transform')
+            self.project['alignment'] = updated
+            self.project['active_run'] = None
+            self.save()
+            return updated
+
     def verify_artifacts(self):
         """Uploaded adapters additionally verify their immutable derived artifacts."""
 
@@ -305,6 +330,7 @@ class ProjectStore:
             project, model, scan = self.project, self.model, self.scan
             sources = copy.deepcopy(project['sources'])
             settings = copy.deepcopy(settings)
+            automatic = settings.pop('sampling_mode', None) == 'automatic'
             def verify_sources():
                 try:
                     unchanged = sources == {key: identity(source['path']) for key, source in sources.items()}
@@ -317,8 +343,12 @@ class ProjectStore:
             def work(token):
                 self.stage('Verifying source hashes')
                 verify_sources()
-                result = geometry.compare(model['vertices'], model['faces'], model['triangle_elements'],
-                    scan['points'], accepted['matrix'], progress=self.stage, **settings)
+                automatic_settings = dict(source_path=sources['scan']['path'], result_directory=self.directory) if automatic else {}
+                try:
+                    result = geometry.compare_native(model['vertices'], model['faces'], model['triangle_elements'],
+                        scan['points'], accepted['matrix'], progress=self.stage, **settings, **automatic_settings)
+                except MemoryError as error:
+                    raise RuntimeError('Insufficient memory for C2M comparison; narrow the region or explicitly enable voxel sampling') from error
                 self.stage('Verifying sources before publishing results')
                 verify_sources()
                 with self.guard:
@@ -326,7 +356,8 @@ class ProjectStore:
                         raise ProjectError('Processing project changed; result discarded', 409)
                     self.ready()
                     run_id = str(uuid4())
-                    array_keys = ['points', 'distances_mm', 'element_indices', 'suspect']
+                    array_keys = ['points', 'distances_mm', 'element_indices', 'suspect',
+                                  'closest_points', 'triangle_indices', 'attribution_ambiguous']
                     summary = {key: value for key, value in result.items() if key not in array_keys}
                     summary.update(id=run_id, alignment_revision=accepted['revision'], alignment=accepted,
                         sources=sources, created_at=now(),
@@ -334,7 +365,7 @@ class ProjectStore:
                         modelVersionId=(project.get('model_assets') or {}).get('manifest', {}).get('modelVersionId'),
                         scanVersionId=(project.get('scan_asset') or {}).get('scanVersionId'),
                         artifactHashes={**{k:v['sha256'] for k,v in (project.get('model_assets') or {}).get('artifacts',{}).items()},
-                            **({'scan':sources['e57']['sha256'], 'decodedScan':project['scan_asset']['decodedGeometry']['sha256']} if project.get('workspace') else {})},
+                            **({'scan':sources['scan']['sha256'], 'decodedScan':project['scan_asset']['decodedGeometry']['sha256']} if project.get('workspace') else {})},
                         scanGeometry=copy.deepcopy((project.get('scan_asset') or {}).get('decodedGeometry')),
                         elements=copy.deepcopy(model['elements']),
                         artifact=self.save_arrays('run-' + run_id, result, array_keys), status='ready')
@@ -357,9 +388,10 @@ class ProjectStore:
             result = self.results()
             if not 0 <= sample_index < result['sample_count']:
                 raise ProjectError('Sample index is outside the active run')
-            element = self.model['elements'][result['element_indices'][sample_index]]
+            index = result['element_indices'][sample_index]
+            element = self.model['elements'][index] if index >= 0 else None
             finding = dict(id=str(uuid4()), run_id=result['id'], sample_index=sample_index,
-                guid=element['guid'], element_type=element['type'], location=result['points'][sample_index],
+                guid=element['guid'] if element else None, element_type=element['type'] if element else None, location=result['points'][sample_index],
                 distance_mm=result['distances_mm'][sample_index], tolerance_mm=result['tolerance_mm'],
                 state=state, notes=notes, created_at=now())
             self.project['findings'].append(finding)

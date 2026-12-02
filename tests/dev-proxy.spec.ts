@@ -16,6 +16,10 @@ const vite = await createServer({
 try {
   await vite.listen();
   const port = (vite.httpServer!.address() as any).port;
+  const scanWorker = await fetch(`http://127.0.0.1:${port}/scan-points-worker.js`);
+  assert.equal(scanWorker.status, 200);
+  assert.match(scanWorker.headers.get("content-type") ?? "", /javascript/);
+  assert.match(await scanWorker.text(), /decodeScanPoints/);
   for (const method of ["GET", "POST"]) {
     for (const origin of ["http://127.0.0.1:5173", "http://localhost:5173", "https://foreign.example"]) {
       const response = await fetch(`http://127.0.0.1:${port}/api/state`, {

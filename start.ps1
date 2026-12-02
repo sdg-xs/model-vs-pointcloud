@@ -6,7 +6,7 @@ $python = Join-Path $PSScriptRoot '.venv/Scripts/python.exe'
 if (-not (Test-Path -LiteralPath $python)) {
     throw 'Missing .venv. Run: py -3.11 -m venv .venv; .venv/Scripts/python.exe -m pip install -r requirements.txt'
 }
-& $python -c "import fastapi, uvicorn, numpy, pye57, trimesh, rtree, multipart"
+& $python -c "import fastapi, uvicorn, numpy, trimesh, rtree, multipart"
 if ($LASTEXITCODE -ne 0) { throw 'Install Python dependencies: .venv/Scripts/python.exe -m pip install -r requirements.txt' }
 if ($Legacy) {
     & $python -c "import ifcopenshell"

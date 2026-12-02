@@ -30,9 +30,13 @@ class Versioned(Input):
     expected: dict | None = None
 
 
+class UploadSelection(Versioned):
+    ids: list[str] = Field(min_length=1)
+
+
 class NewProject(Input):
     ifc_path: str = Field(min_length=1)
-    e57_path: str = Field(min_length=1)
+    scan_path: str = Field(min_length=1)
     output_dir: str = Field(min_length=1)
 
 
@@ -45,11 +49,16 @@ class Alignment(Versioned):
     target_points: list[list[float]]
 
 
+class AlignmentTransform(Versioned):
+    matrix: list[list[float]]
+
+
 class Comparison(Versioned):
     bounds: list[list[float]] | None = None
     tolerance_mm: float = Field(default=20, gt=0)
     voxel_mm: float = Field(default=20, gt=0)
     max_points: int = Field(default=100000, ge=1, le=1000000, strict=True)
+    sampling_mode: Literal['automatic'] | None = None
 
 
 class Review(Versioned):
@@ -62,10 +71,10 @@ class Finding(Review):
     run_id: str | None = None
 
 
-def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load_e57, static_directory=None):
+def create_app(root=None, import_ifc=geometry.load_ifc, import_scan=geometry.load_splat_ply, static_directory=None):
     root = Path(root or Path(__file__).resolve().parents[1]).resolve()
     frontend_directory = (root / (static_directory or os.environ.get('HEMYRSO_FRONTEND', 'frontend/dist'))).resolve()
-    store = AssetStore(root, import_ifc, import_e57)
+    store = AssetStore(root, import_ifc, import_scan)
     @asynccontextmanager
     async def lifespan(app):
         yield
@@ -84,17 +93,17 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load
         if request.headers.get('sec-fetch-site') == 'cross-site':
             return JSONResponse({'detail': 'Cross-site requests are not allowed'}, status_code=403)
         if request.url.path in ('/api/model-assets', '/api/scan-assets'):
-            limit = (3 * store.model_limit if request.url.path.endswith('model-assets') else store.scan_limit) + 1024 * 1024
+            limit = store.request_limit(request.url.path)
             try:
                 declared = int(request.headers.get('content-length', '0'))
             except ValueError:
                 return JSONResponse({'detail':'Invalid Content-Length'},status_code=400)
-            if declared > limit:
+            if limit is not None and declared > limit:
                 return JSONResponse({'detail':'Upload exceeds configured size limit'},status_code=413)
         response = await call_next(request)
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'no-referrer'
-        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'"
+        response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'"
         return response
 
     @app.exception_handler(ProjectError)
@@ -122,6 +131,20 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load
     def open_workspace(project_id: str):
         return store.open_workspace(project_id)
 
+    @app.delete('/api/workspaces/{project_id}')
+    def delete_workspace(project_id: str):
+        return store.delete_workspace(project_id)
+
+    @app.post('/api/workspaces/{project_id}/uploads/{kind}/activate')
+    def activate_upload(project_id: str, kind: Literal['model', 'scan'], body: UploadSelection):
+        if len(body.ids) != 1:
+            raise ProjectError('Select one upload to open')
+        return store.activate_upload(project_id, kind, body.ids[0], body.expected)
+
+    @app.delete('/api/workspaces/{project_id}/uploads/{kind}')
+    def delete_uploads(project_id: str, kind: Literal['model', 'scan'], body: UploadSelection):
+        return store.delete_uploads(project_id, kind, body.ids, body.expected)
+
     @app.get('/api/assets/{artifact_id}')
     def asset(artifact_id: str):
         with store.guard:
@@ -130,13 +153,18 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load
 
     @app.post('/api/model-assets')
     async def upload_model(projectId: str = Form(...), manifest: str = Form(...), expected: str = Form(...),
-                           ifc: UploadFile = File(...), fragments: UploadFile = File(...), mesh: UploadFile = File(...)):
+                           fragments: UploadFile = File(...), mesh: UploadFile = File(...), ifc: UploadFile | None = File(None)):
         import json
-        return await store.upload_model(projectId, json.loads(manifest), dict(ifc=ifc,fragments=fragments,mesh=mesh), json.loads(expected))
+        # A Fragments-source model has no IFC; validate_model requires the artifact set its source format needs.
+        uploads = dict(fragments=fragments, mesh=mesh) if ifc is None else dict(ifc=ifc, fragments=fragments, mesh=mesh)
+        return await store.upload_model(projectId, json.loads(manifest), uploads, json.loads(expected))
 
     @app.post('/api/scan-assets')
     async def upload_scan(projectId: str = Form(...), expected: str = Form(...), file: UploadFile = File(...)):
         import json
+        if not (file.filename or '').lower().endswith('.ply'):
+            await file.close()
+            raise ProjectError('Site scan must be a Gaussian splat .ply file', 400)
         return await store.upload_scan(projectId, file, json.loads(expected))
 
     @app.get('/api/state')
@@ -152,23 +180,27 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load
         return store.open(body.output_dir)
 
     @app.get('/api/geometry')
-    def get_geometry():
+    def get_geometry(include_model: bool = True):
         with store.guard:
             store.ready()
-            model = {key: store.model[key] for key in ['vertices', 'faces', 'triangle_elements', 'elements', 'bounds']}
-            model = {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in model.items()}
             scan = {key: store.scan[key] for key in ['bounds', 'sample_count', 'valid_count', 'declared_count', 'stations', 'voxel_m', 'max_points']}
             points = store.scan['points']
             if len(points) > 100000:
                 points = points[np.linspace(0, len(points) - 1, 100000, dtype=np.int64)]
             scan.update(points=points.tolist(), preview_count=len(points), preview_sampled=len(points) < store.scan['valid_count'])
-            return dict(model=model, scan=scan, alignment=store.project['alignment'])
+            result = dict(scan=scan, alignment=store.project['alignment'])
+            if include_model:
+                model = {key: store.model[key] for key in ['vertices', 'faces', 'triangle_elements', 'elements', 'bounds']}
+                result['model'] = {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in model.items()}
+            return result
 
     @app.get('/api/ifc')
     def get_ifc():
         with store.guard:
             store.ready()
-            source = store.project['sources']['ifc']
+            source = store.project['sources'].get('ifc')
+            if source is None:
+                raise ProjectError('The current model was uploaded as Fragments and has no IFC source', 404)
             content = Path(source['path']).read_bytes()
             if hashlib.sha256(content).hexdigest() != source['sha256']:
                 store.invalidate()
@@ -180,6 +212,12 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load
         with store.guard:
             store.check_expected(body.expected)
             return store.set_alignment(body.source_points, body.target_points)
+
+    @app.post('/api/alignment/transform')
+    def set_alignment_transform(body: AlignmentTransform):
+        with store.guard:
+            store.check_expected(body.expected)
+            return store.set_alignment_matrix(body.matrix)
 
     @app.delete('/api/alignment')
     def reset_alignment(body: Versioned = Versioned()):
@@ -193,15 +231,30 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_e57=geometry.load
             store.check_expected(body.expected)
             return store.confirm()
 
+    @app.post('/api/alignment/unlock')
+    def unlock_alignment(body: Versioned = Versioned()):
+        with store.guard:
+            store.check_expected(body.expected)
+            return store.unlock_alignment()
+
     @app.post('/api/compare')
     def compare(body: Comparison):
         if body.bounds is not None:
             bounds = np.asarray(body.bounds)
             if bounds.shape != (2, 3) or not np.isfinite(bounds).all() or (bounds[0] > bounds[1]).any():
                 raise ProjectError('Bounds must be finite minimum and maximum metre coordinates')
+        settings = body.model_dump(exclude={'expected'})
+        if body.sampling_mode == 'automatic':
+            if 'max_points' in body.model_fields_set:
+                raise ProjectError('Automatic comparison cannot specify a point cap')
+            settings.pop('max_points')
+            if 'voxel_mm' not in body.model_fields_set:
+                settings['voxel_mm'] = None
+        else:
+            settings.pop('sampling_mode')
         with store.guard:
             store.check_expected(body.expected)
-            return store.compare(body.model_dump(exclude={'expected'}))
+            return store.compare(settings)
 
     @app.get('/api/results')
     def results(runId: str | None = None):

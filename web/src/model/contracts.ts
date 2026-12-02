@@ -15,17 +15,23 @@ export interface BufferLayout {
   /** Scalar count: positions use XYZ scalars (8 bytes each), not vertices. */
   count: number;
 }
+/** Uploaded model source. Absent in older manifests, which are always IFC. */
+export type ModelSourceFormat = "ifc" | "fragments";
+/** A Fragments source is itself the Fragments artifact, so it has no separate IFC artifact. */
+export type ModelArtifacts<T> = { ifc?: T; fragments: T; mesh: T };
 export interface ModelManifest {
   schemaVersion: 1;
   projectId: string;
   modelVersionId: string;
+  sourceFormat?: ModelSourceFormat;
   sourceSha256: string;
   importer: {
     packages: Record<string, string>;
     settings: Record<string, unknown>;
   };
   sourceUnits: { name: string; metresPerUnit: number };
-  /** Column-major, column-vector: importer metre/Y-up frame to project metre/Z-up. */
+  /** Column-major, column-vector: Fragments metre/Y-up frame to project metre/Z-up,
+   * including the inverse of any origin shift stored in the Fragments file. */
   modelToProject: number[];
   bounds: { min: number[]; max: number[] };
   elements: ElementRecord[];
@@ -43,20 +49,17 @@ export interface ModelManifest {
     byteOrder: "little-endian";
     coordinateSystem: "project-metres-z-up";
   };
-  artifacts: Record<
-    "ifc" | "fragments" | "mesh",
-    { sha256: string; byteLength: number }
-  >;
+  artifacts: ModelArtifacts<{ sha256: string; byteLength: number }>;
 }
 export interface PreparedModelAssets {
   kind: "prepared";
   manifest: ModelManifest;
-  files: Record<"ifc" | "fragments" | "mesh", Blob>;
+  files: ModelArtifacts<Blob>;
 }
 export interface ModelAssetSet {
   kind: "stored";
   manifest: ModelManifest;
-  artifacts: Record<"ifc" | "fragments" | "mesh", ArtifactRef>;
+  artifacts: ModelArtifacts<ArtifactRef>;
 }
 export interface AnalysisMesh {
   positions: Float64Array;
@@ -82,18 +85,30 @@ export interface NavigationNode {
   renderable: boolean;
   children: NavigationNode[];
 }
+export type SectionTool = "Resize" | "Rotate" | "Move";
+export type ScanTool = "Move" | "Rotate";
+export type ScanTransformEvent =
+  | { type: "selected" | "deselected" | "start" | "cancel" }
+  | { type: "commit"; matrix: number[] };
 export interface ModelRuntime {
   setSurfaceHeatmap(data: import('../heatmap/surface-support').SurfaceSupport | null, toleranceMm: number): void;
   getNavigation(): Promise<NavigationNode>;
   select(guid: string): Promise<void>;
   focus(guid: string): Promise<void>;
   isolate(guid: string | null): Promise<void>;
-  setClip(z: number | null): Promise<void>;
+  setSectionBox(bounds: ModelManifest["bounds"] | null): Promise<void>;
+  setSectionTool(tool: SectionTool | null, interactive?: boolean): Promise<void>;
   getAnalysisMesh(): AnalysisMesh;
   dispose(): Promise<void>;
   onSelection(callback: (selection: ModelSelection) => void): () => void;
+  onScanTransform(callback: (event: ScanTransformEvent) => void): () => void;
+  selectScan(enabled: boolean): void;
+  selectScanFromList(): void;
+  setScanTool(tool: ScanTool | null): void;
   getProperties(guid: string): Promise<unknown>;
   setScan(scan: ScanDisplay | null): void;
+  /** Gaussian splat PLY in the scan frame; shares the scan alignment matrix. */
+  setSplat(file: File | null): Promise<{ count: number } | null>;
   /** Column-major scan-to-project matrix, applied only to scan display data. */
   setAlignment(matrix: number[]): void;
   setResults(
@@ -106,6 +121,7 @@ export interface ModelRuntime {
     model?: boolean;
     scan?: boolean;
     results?: boolean;
+    splat?: boolean;
     pointSize?: number;
   }): void;
   setCategoryColors(enabled: boolean): Promise<void>;

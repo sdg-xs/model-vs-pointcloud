@@ -36,11 +36,11 @@ def wait(client):
 
 @pytest.fixture
 def setup(tmp_path):
-    ifc, e57 = tmp_path / 'm.ifc', tmp_path / 's.e57'
+    ifc, e57 = tmp_path / 'm.ifc', tmp_path / 's.ply'
     ifc.write_text('model')
     e57.write_text('scan')
-    args = dict(ifc_path=str(ifc), e57_path=str(e57), output_dir=str(tmp_path / 'project'))
-    app = create_app(root=tmp_path, import_ifc=model, import_e57=scan)
+    args = dict(ifc_path=str(ifc), scan_path=str(e57), output_dir=str(tmp_path / 'project'))
+    app = create_app(root=tmp_path, import_ifc=model, import_scan=scan)
     with TestClient(app, base_url='http://127.0.0.1:8765') as client:
         yield client, args, app
 
@@ -50,6 +50,22 @@ def imported(client, args):
     state = wait(client)
     assert state['job']['status'] == 'ready', state
     return state
+
+
+def test_scan_preview_does_not_serialize_model_geometry(setup):
+    client, args, app = setup
+    imported(client, args)
+    class UnserializableModel:
+        def __getitem__(self, key):
+            raise AssertionError('Scan preview must not access the model mesh')
+    app.state.store.model = UnserializableModel()
+    response = client.get('/api/geometry', params={'include_model': 'false'})
+    assert response.status_code == 200
+    preview = response.json()
+    assert set(preview) == {'scan', 'alignment'}
+    assert preview['scan']['points'] == [[.2, .2, .04], [.3, .3, .01]]
+    assert preview['scan']['preview_count'] == 2
+    assert preview['alignment']['confirmed'] is False
 
 
 def test_import_compare_findings_reopen_and_export(setup):
@@ -71,7 +87,7 @@ def test_import_compare_findings_reopen_and_export(setup):
     assert finding['guid'] == 'wall-id'
     rows = list(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)))
     assert rows[0]['notes'] == "'" + note
-    assert rows[0]['distance_mm'] == '40.0'
+    assert float(rows[0]['distance_mm']) == pytest.approx(40, abs=.01)
     assert client.delete('/api/alignment').status_code == 200
     assert client.get('/api/results').status_code == 409
     reopened = client.post('/api/project/open', json={'output_dir': args['output_dir']})
@@ -135,10 +151,10 @@ def test_one_job_and_project_lock(tmp_path):
         entered.set()
         release.wait(5)
         return model(path, progress)
-    for name in ['m.ifc', 's.e57']:
+    for name in ['m.ifc', 's.ply']:
         (tmp_path / name).write_text('x')
-    args = dict(ifc_path='m.ifc', e57_path='s.e57', output_dir='out')
-    with TestClient(create_app(root=tmp_path, import_ifc=blocked, import_e57=scan), base_url='http://127.0.0.1:8765') as client:
+    args = dict(ifc_path='m.ifc', scan_path='s.ply', output_dir='out')
+    with TestClient(create_app(root=tmp_path, import_ifc=blocked, import_scan=scan), base_url='http://127.0.0.1:8765') as client:
         assert client.post('/api/project', json=args).status_code == 200
         assert entered.wait(2)
         assert client.get('/api/state').json()['job']['status'] == 'running'
@@ -169,7 +185,7 @@ def test_live_source_change_invalidates_active_geometry(setup):
     client, args, app = setup
     imported(client, args)
     from pathlib import Path
-    Path(args['e57_path']).write_text('replacement scan')
+    Path(args['scan_path']).write_text('replacement scan')
     assert client.get('/api/geometry').status_code == 409
     assert client.post('/api/alignment/confirm').status_code == 409
 
@@ -201,10 +217,10 @@ def test_failed_import_reports_stage_and_error(tmp_path):
     def failure(path, progress=None):
         progress('Converting test model')
         raise ValueError('No usable IFC triangle geometry')
-    for name in ['m.ifc', 's.e57']:
+    for name in ['m.ifc', 's.ply']:
         (tmp_path / name).write_text('x')
     with TestClient(create_app(root=tmp_path, import_ifc=failure), base_url='http://127.0.0.1:8765') as client:
-        assert client.post('/api/project', json=dict(ifc_path='m.ifc', e57_path='s.e57', output_dir='out')).status_code == 200
+        assert client.post('/api/project', json=dict(ifc_path='m.ifc', scan_path='s.ply', output_dir='out')).status_code == 200
         state = wait(client)
         assert state['job']['status'] == 'failed'
         assert state['job']['stage'] == 'Converting test model'
@@ -216,22 +232,22 @@ def test_invalidated_worker_keeps_project_exclusive_until_exit(setup, monkeypatc
     client, args, app = setup
     imported(client, args)
     other_args = {**args, 'output_dir': args['output_dir'] + '-other'}
-    with TestClient(create_app(root=app.state.store.root, import_ifc=model, import_e57=scan), base_url='http://127.0.0.1:8765') as other:
+    with TestClient(create_app(root=app.state.store.root, import_ifc=model, import_scan=scan), base_url='http://127.0.0.1:8765') as other:
         imported(other, other_args)
     client.post('/api/alignment/confirm')
     entered, release = threading.Event(), threading.Event()
     from hemyrso import geometry
-    original = geometry.compare
+    original = geometry.compare_native
     def blocked(*args, **kwargs):
         entered.set()
         assert release.wait(5)
         return original(*args, **kwargs)
-    monkeypatch.setattr(geometry, 'compare', blocked)
+    monkeypatch.setattr(geometry, 'compare_native', blocked)
     try:
         assert client.post('/api/compare', json={}).status_code == 200
         assert entered.wait(2)
         from pathlib import Path
-        Path(args['e57_path']).write_text('replacement scan')
+        Path(args['scan_path']).write_text('replacement scan')
         assert client.get('/api/geometry').status_code == 409
         assert client.post('/api/project', json={**args, 'output_dir': args['output_dir'] + '-new'}).status_code == 409
         assert client.post('/api/project/open', json={'output_dir': other_args['output_dir']}).status_code == 409
@@ -255,18 +271,18 @@ def test_comparison_rechecks_hash_before_publishing(setup, monkeypatch):
     client.post('/api/alignment/confirm')
     entered, release = threading.Event(), threading.Event()
     from hemyrso import geometry
-    original = geometry.compare
+    original = geometry.compare_native
     def blocked(*args, **kwargs):
         entered.set()
         assert release.wait(5)
         return original(*args, **kwargs)
-    monkeypatch.setattr(geometry, 'compare', blocked)
+    monkeypatch.setattr(geometry, 'compare_native', blocked)
     try:
         client.post('/api/compare', json={})
         assert entered.wait(2)
         import os
         from pathlib import Path
-        path = Path(args['e57_path'])
+        path = Path(args['scan_path'])
         before = path.stat()
         path.write_text('xxxx')
         os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))

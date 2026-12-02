@@ -21,6 +21,15 @@ export function FindingsPanel({
   const existing = findings.find(
     (f) => f.sample_index === index && (!f.run_id || f.run_id === results?.id),
   );
+  const distances = results?.distances_mm ?? [];
+  const stats = distances.length ? distances.reduce((s, value) => ({
+    min: Math.min(s.min, value), max: Math.max(s.max, value), sum: s.sum + value,
+  }), {min: Infinity, max: -Infinity, sum: 0}) : null;
+  const bins = results ? distances.reduce((counts, value) => {
+    const ratio = value / results.tolerance_mm;
+    counts[ratio <= 1 ? 0 : ratio <= 2 ? 1 : ratio <= 4 ? 2 : 3]++;
+    return counts;
+  }, [0, 0, 0, 0]) : null;
   useEffect(() => {
     setNotes(existing?.notes ?? "");
   }, [existing?.id, existing?.notes, index, results?.id]);
@@ -59,6 +68,9 @@ export function FindingsPanel({
               {results.tolerance_mm} mm tolerance
             </span>
             <small>Run {results.id}</small>
+            <small>Engine: {results.engine?.name ?? "Hemyrso (legacy)"}</small>
+            {stats && <small>Min {stats.min.toFixed(2)} | Mean {(stats.sum / distances.length).toFixed(2)} | Max {stats.max.toFixed(2)} mm</small>}
+            {bins && <small>Distance distribution (relative to run tolerance): ≤1× {bins[0]} | 1–2× {bins[1]} | 2–4× {bins[2]} | &gt;4× {bins[3]}</small>}
           </div>
           <label>
             Measured sample
@@ -86,6 +98,9 @@ export function FindingsPanel({
               Project position:{" "}
               {results.points[index]?.map((n) => n.toFixed(3)).join(", ")} m
             </small>
+            {results.attribution_ambiguous?.[index]
+              ? <small>Closest point is on a triangle boundary; element attribution is unresolved.</small>
+              : results.engine && <small>Element attribution is engine-selected, not proof of unique ownership.</small>}
           </div>
           <label>
             Review notes

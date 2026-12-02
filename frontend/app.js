@@ -210,7 +210,7 @@ async function refresh() {
     text("project-path", "Open or import local sources");
     for (const [id, value] of [
       ["ifc-path", state.defaults.ifc_path],
-      ["e57-path", state.defaults.e57_path],
+      ["scan-path", state.defaults.scan_path],
       ["output-dir", state.defaults.output_dir],
     ]) {
       if (!$(id).dataset.edited) $(id).value = value;
@@ -344,7 +344,7 @@ function renderEvidence() {
   );
   add(
     "p",
-    `E57 stations: ${(scan.stations || []).map((station) => `#${station.index}: ${number(station.valid)} valid / ${number(station.declared)} declared`).join("; ")}`,
+    `Splat PLY: ${(scan.stations || []).map((station) => `#${station.index}: ${number(station.valid)} valid / ${number(station.declared)} declared`).join("; ")}`,
   );
   const warnings = [
     ...(state.project.model_summary?.warnings || []),
@@ -586,7 +586,7 @@ function syncVisibility() {
 }
 for (const id of ["show-model", "show-scan", "show-results"])
   $(id).onchange = syncVisibility;
-for (const id of ["ifc-path", "e57-path", "output-dir"])
+for (const id of ["ifc-path", "scan-path", "output-dir"])
   $(id).oninput = () => {
     $(id).dataset.edited = "true";
   };
@@ -635,7 +635,7 @@ $("import-form").onsubmit = (event) => {
     clearWorkspace();
     const response = await api("project", "POST", {
       ifc_path: $("ifc-path").value,
-      e57_path: $("e57-path").value,
+      scan_path: $("scan-path").value,
       output_dir: $("output-dir").value,
     });
     showJob(response.job);

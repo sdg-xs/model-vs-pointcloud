@@ -12,9 +12,10 @@
     "dev:web": "vite --config vite.config.ts",
     "build:web": "vite build --config vite.config.ts",
     "typecheck": "tsc -p web/tsconfig.json",
-    "test:web": "tsx tests/dev-proxy.spec.ts && tsx tests/web-workspace.spec.ts"
+    "test:web": "tsx tests/scan-points.spec.ts && tsx tests/dev-proxy.spec.ts && tsx tests/web-workspace.spec.ts"
   },
   "dependencies": {
+    "@sparkjsdev/spark": "2.4.0",
     "@thatopen/components": "3.4.9",
     "@thatopen/fragments": "3.4.8",
     "camera-controls": "3.1.2",

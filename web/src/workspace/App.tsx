@@ -2,31 +2,89 @@ import { useEffect, useState } from "react";
 import { useWorkspace } from "./useWorkspace";
 import { ModelViewport } from "./ModelViewport";
 import { ProjectPanel } from "./ProjectPanel";
-import { ModelInspector } from "./ModelInspector";
-import { AlignmentPanel } from "./AlignmentPanel";
+import { SectionControls } from "./SectionControls";
+import { ViewerToolbar, type DisplayPreset } from "./ViewerToolbar";
+import { ScanPlacementPanel } from "./ScanPlacementPanel";
 import { ComparisonPanel } from "./ComparisonPanel";
-import { FindingsPanel } from "./FindingsPanel";
-import { HeatmapPanel } from './HeatmapPanel';
+import { DistanceScale, HeatmapPanel } from './HeatmapPanel';
 import { useHeatmap } from './useHeatmap';
+import type { UploadKind } from "../api/contracts";
 export function App() {
   const w = useWorkspace();
   const p = w.state?.project;
-  const heatmap=useHeatmap(w.runtime,w.results);
-  const [display, setDisplay] = useState("Overlay"),
+  const heatmap=useHeatmap(w.runtime,w.scanDragging ? null : w.results);
+  const [preset, setPreset] = useState<DisplayPreset>("Overlay"),
+    [overrides, setOverrides] = useState<Record<string, boolean>>({}),
     [category, setCategory] = useState(false),
-    [clip, setClip] = useState(""),
     [tab, setTab] = useState("Review");
+  const [pendingScanId, setPendingScanId] = useState<string | null>(null);
+  const [splat, setSplat] = useState<{ count?: number; loading?: boolean } | null>(null),
+    [splatVisible, setSplatVisible] = useState(true);
+  const [sectionEnabled, setSectionEnabled] = useState(false);
+  const sectionKey = w.assets
+    ? `${w.assets.manifest.projectId}:${w.assets.manifest.modelVersionId}`
+    : "";
+  useEffect(() => setSectionEnabled(false), [sectionKey]);
+  useEffect(() => setPendingScanId(null), [p?.id]);
   const attempt = (task: Promise<unknown> | undefined) =>
     void task?.catch((e) => w.setError(e.message));
+  const scanArtifact = p?.scan_summary && p.scan_asset?.artifact.artifactId;
+  useEffect(() => {
+    setSplat(null);
+    const runtime = w.runtime;
+    if (!runtime) return;
+    let active = true;
+    setSplat(scanArtifact ? { loading: true } : null);
+    runtime.setSplat(null)
+      .then(async () => {
+        if (!active || !w.scanSource) return null;
+        return runtime.setSplat(new File([w.scanSource], "site-scan.ply"));
+      })
+      .then((r) => active && r && setSplat({ count: r.count }))
+      .catch((e) => {
+        if (!active) return;
+        setSplat(null);
+        w.setError(`Gaussian splats could not load. ${e.message}`);
+      });
+    return () => {
+      active = false;
+    };
+  }, [w.runtime, scanArtifact, w.scanSource]);
+  useEffect(() => {
+    if (scanArtifact && !w.scanSource)
+      setSplat(w.scanLoading ? { loading: true } : null);
+  }, [scanArtifact, w.scanSource, w.scanLoading]);
+  const keys = {
+    model: `${p?.id}:model:${p?.model_assets?.manifest.modelVersionId}`,
+    scan: `${p?.id}:scan:${p?.scan_asset?.scanVersionId}`,
+  };
+  const modelVisible = overrides[keys.model] ?? (preset !== "Scan");
+  const scanVisible = overrides[keys.scan] ?? (preset !== "Model");
+  const display = modelVisible ? (scanVisible ? "Overlay" : "Model") : (scanVisible ? "Scan" : null);
+  const toggleVisible = (kind: UploadKind) => {
+    const visible = kind === "model" ? modelVisible : scanVisible;
+    setOverrides(previous => ({...previous, [keys[kind]]: !visible}));
+  };
+  const setDisplay = (value: DisplayPreset) => {
+    setPreset(value);
+    setOverrides({});
+  };
+  const showSplat = !!splat?.count && splatVisible && scanVisible &&
+    !(heatmap.enabled && !!w.results && heatmap.direction === "scan");
+  const showDistanceScale = !!w.results && !w.scanDragging && heatmap.enabled &&
+    Number.isFinite(heatmap.colourTolerance) && heatmap.colourTolerance > 0 &&
+    (heatmap.direction === "scan" ? scanVisible : modelVisible && !!heatmap.support && !heatmap.busy);
   useEffect(() => {
     w.runtime?.setDisplay({
-      model: display !== "Scan",
-      scan: display !== "Model" && !(heatmap.enabled && !!w.results && heatmap.direction === 'scan'),
-      results: heatmap.enabled && heatmap.direction === 'scan' ? display !== 'Model' : display === "Overlay",
+      model: modelVisible,
+      scan: scanVisible && !showSplat && !(heatmap.enabled && !!w.results && heatmap.direction === 'scan'),
+      results: scanVisible && ((heatmap.enabled && heatmap.direction === 'scan') || modelVisible),
+      splat: showSplat,
     });
+  }, [w.runtime, modelVisible, scanVisible, heatmap.enabled, heatmap.direction, w.results, showSplat]);
+  useEffect(() => {
     attempt(w.runtime?.setCategoryColors(category));
-    attempt(w.runtime?.setClip(clip === "" ? null : Number(clip)));
-  }, [w.runtime, display, category, clip, heatmap.enabled, heatmap.direction, w.results]);
+  }, [w.runtime, category]);
   useEffect(() => {
     const fit = (e: KeyboardEvent) => {
       if (
@@ -47,37 +105,31 @@ export function App() {
     return () => window.removeEventListener("keydown", fit);
   }, [w.runtime]);
   const both = !!p?.model_assets && !!p.scan_asset && p.status === "ready";
+  useEffect(() => {
+    if (tab !== "Review" || !both || !w.runtime) {
+      w.clearScanSelection();
+    } else if (!w.scanSelected && w.scanPicking && (p?.alignment.confirmed || !scanVisible)) {
+      w.clearScanSelection();
+    } else if (w.scanReady && !w.busy && !w.scanSelected && !w.scanPicking &&
+      !p?.alignment.confirmed && scanVisible) {
+      w.selectScan();
+    }
+  }, [tab, both, scanVisible, p?.id, p?.scan_asset?.scanVersionId,
+    p?.alignment.confirmed, w.runtime, w.scanReady, w.busy, w.scanSelected, w.scanPicking]);
+  useEffect(() => {
+    if (pendingScanId && tab === "Review" && both && w.runtime && w.scanReady && !w.busy &&
+      pendingScanId === p?.scan_asset?.scanVersionId) {
+      w.selectScanFromList();
+      setPendingScanId(null);
+    }
+  }, [pendingScanId, tab, both, p?.scan_asset?.scanVersionId, w.runtime, w.scanReady, w.busy]);
+  useEffect(() => {
+    if (w.scanSelected && w.runtime) {
+      w.runtime.setScanTool(!p?.alignment.confirmed && scanVisible ? w.scanTool : null);
+    }
+  }, [w.runtime, w.scanSelected, w.scanTool, p?.alignment.confirmed, scanVisible]);
   return (
-    <div className="app-shell">
-      <nav className="brand-rail" aria-label="HEMY workspace">
-        <a className="brand" href="/" aria-label="HEMY home">
-          HEMY<span>360</span>
-        </a>
-        <span className="rail-label">WORKSPACE</span>
-        <div className="rail-active">
-          <span aria-hidden="true">&#9638;</span> <span>Model review</span>
-        </div>
-        <div className="rail-bottom">
-          DEVELOPMENT
-          <br />
-          <small>Local project storage</small>
-        </div>
-      </nav>
-      <div className="workspace">
-        <header>
-          <div>
-            <span className="eyebrow">BUILD WITH CONFIDENCE</span>
-            <h1>{p?.name || "Model & site review"}</h1>
-          </div>
-          <div className="header-status">
-            <i className={w.busy ? "working" : ""} />
-            <span role="status">{w.status}</span>
-            {w.uploading && <button onClick={w.cancel}>Cancel upload</button>}
-            {p && !w.busy && (
-              <button onClick={() => w.open(p.id)}>Reopen project</button>
-            )}
-          </div>
-        </header>
+    <>
         {w.error && (
           <div role="alert" className="error-banner">
             {w.error}
@@ -86,94 +138,95 @@ export function App() {
         )}
         <main>
           <aside className="project-column">
+            <h1 className="sr-only">{p?.name || "Model & site review"}</h1>
             <ProjectPanel
               projects={w.projects}
               projectId={p?.id || ""}
               busy={w.busy}
               onOpen={w.open}
               onCreate={w.create}
+              onDelete={w.remove}
               onModel={w.model}
               onScan={w.scan}
+              uploads={p?.uploads}
+              visible={{model: modelVisible, scan: scanVisible}}
+              viewerReady={!!w.runtime}
+              onToggleVisible={toggleVisible}
+              onActivateUpload={(kind, id) => {
+                if (kind === "scan") setPendingScanId(null);
+                void w.activateUpload(kind, id);
+              }}
+              onDeleteUploads={w.deleteUploads}
+              error={w.error}
+              uploading={w.uploading}
+              onCancelUpload={w.cancel}
             />
-            <div className="asset-status">
-              <span>{p?.model_assets ? "Model saved" : "Model needed"}</span>
-              <span>{p?.scan_asset ? "Scan saved" : "Scan needed"}</span>
-            </div>
           </aside>
           <section className="viewer-column">
-            <div className="viewer-toolbar">
-              <div className="segmented" aria-label="Display preset">
-                {["Model", "Scan", "Overlay"].map((d) => (
-                  <button
-                    key={d}
-                    aria-pressed={display === d}
-                    onClick={() => setDisplay(d)}
-                  >
-                    {d}
-                  </button>
-                ))}
+            <div className="viewer-stage">
+              <ModelViewport
+                assets={w.assets}
+                onRuntime={w.setRuntime}
+                onError={w.setError}
+              />
+              {w.scanLoading && <div className="scan-loading" role="status">Loading full scan points...</div>}
+              <div className="viewer-tool-panels">
+                {w.assets && <SectionControls
+                  key={sectionKey}
+                  enabled={sectionEnabled} paused={w.scanSelected && !p?.alignment.confirmed && scanVisible}
+                  runtime={w.runtime} onError={w.setError} onEdit={w.clearScanSelection} />}
+                {w.scanSelected && tab === "Review" &&
+                  <div className="section-panel segmented" role="group" aria-label="Scan placement tools">
+                    {(["Move", "Rotate"] as const).map(tool => <button key={tool} type="button"
+                      aria-label={`${tool} scan`} aria-pressed={!p?.alignment.confirmed && scanVisible && w.scanTool === tool}
+                      disabled={w.busy || !!p?.alignment.confirmed || !scanVisible}
+                      onClick={() => w.setScanTool(tool)}>{tool}</button>)}
+                    {(p?.alignment.confirmed || !scanVisible) && <span className="scan-tool-hint">
+                      {p?.alignment.confirmed ? "Unlock the scan to edit." : "Show the scan to edit."}
+                    </span>}
+                  </div>}
               </div>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={category}
-                  onChange={(e) => setCategory(e.target.checked)}
-                />
-                Category colours
-              </label>
-              <select
-                aria-label="Camera preset"
-                defaultValue="perspective"
-                onChange={(e) =>
-                  attempt(
-                    w.runtime?.preset(
-                      e.target.value as
-                        | "top"
-                        | "front"
-                        | "side"
-                        | "perspective"
-                        | "isometric"
-                        | "interior",
-                    ),
-                  )
-                }
-              >
-                <option value="perspective">Perspective</option>
-                <option value="isometric">Isometric</option>
-                <option value="top">Top</option>
-                <option value="front">Front</option>
-                <option value="side">Side</option>
-                <option value="interior">Interior</option>
-              </select>
-              <button onClick={() => attempt(w.runtime?.fit())}>Fit | F</button>
-              <button onClick={() => attempt(w.runtime?.isolate(null))}>
-                Show all
-              </button>
-              <label className="clip-label">
-                Z clip (m)
-                <input
-                  aria-label="Z clip (m)"
-                  type="number"
-                  step="any"
-                  placeholder="Off"
-                  value={clip}
-                  onChange={(e) => setClip(e.target.value)}
-                />
-              </label>
+              <ViewerToolbar
+                enabled={!!w.runtime}
+                display={display}
+                onDisplay={setDisplay}
+                category={category}
+                onCategory={setCategory}
+                splat={splat}
+                scanPointCount={w.scanPointCount}
+                scanLoading={w.scanLoading}
+                splatVisible={splatVisible}
+                onSplatVisible={setSplatVisible}
+                distanceMapAvailable={!!w.results && !!w.runtime}
+                distanceMapEnabled={heatmap.enabled && !!w.results}
+                onToggleDistanceMap={() => {
+                  const enabled = !heatmap.enabled;
+                  heatmap.setEnabled(enabled);
+                  if (enabled) setDisplay(heatmap.direction === "model" ? "Model" : "Overlay");
+                }}
+                sectionEnabled={sectionEnabled}
+                onToggleSection={() => setSectionEnabled(value => !value)}
+                onPreset={(preset) => attempt(w.runtime?.preset(preset))}
+                onFit={() => attempt(w.runtime?.fit())}
+                onShowAll={() => { setOverrides({}); attempt(w.runtime?.isolate(null)); }}
+              />
+              {showDistanceScale && <DistanceScale tolerance={heatmap.colourTolerance}/>}
             </div>
-            <ModelViewport
-              assets={w.assets}
-              onRuntime={w.setRuntime}
-              onSelection={w.selected}
-              onError={w.setError}
-            />
             <footer className="viewer-footer">
               <span>PROJECT METRES | Z UP</span>
-              <span>Drag to orbit | Scroll to zoom | Click to inspect</span>
+              <span>Drag to orbit | Scroll to zoom | Click to select</span>
             </footer>
-            <HeatmapPanel heatmap={heatmap} results={w.results} onView={setDisplay}/>
+          </section>
+          <aside className="inspector-column" aria-label="Review workspace">
+            <div className="workflow-status">
+              <p role="status" aria-label="Project status">{w.status}</p>
+              <p>Measurement engine: {w.state?.measurementEngine?.name ?? "Hemyrso (legacy)"}{w.state?.measurementEngine && !w.state.measurementEngine.available ? " — worker not installed" : ""}</p>
+            </div>
+            {w.results && heatmap.error && tab !== "Compare" && <div className="heatmap-notice" role="alert">
+              Distance map: {heatmap.error} <button onClick={() => setTab("Compare")}>Distance map settings</button>
+            </div>}
             <div className="workflow-tabs">
-              {["Review", "Alignment", "Compare"].map((t) => (
+              {["Review", "Compare"].map((t) => (
                 <button
                   key={t}
                   aria-pressed={tab === t}
@@ -184,84 +237,41 @@ export function App() {
               ))}
             </div>
             <div className="workflow-content">
-              {tab === "Alignment" ? (
-                <AlignmentPanel
-                  available={both}
-                  confirmed={!!p?.alignment.confirmed}
-                  busy={w.busy}
-                  onSolve={w.solve}
-                  onReset={w.reset}
-                  onConfirm={w.confirm}
-                />
-              ) : tab === "Compare" ? (
-                <ComparisonPanel
-                  ready={both && !!p?.alignment.confirmed}
-                  busy={w.busy}
-                  onCompare={w.compare}
-                />
+              {tab === "Compare" ? (
+                <>
+                  <ComparisonPanel
+                    ready={both && !!p?.alignment.confirmed && !!w.state?.measurementEngine?.available && !!w.state.measurementEngine.fullScanC2M}
+                    engineUnavailable={w.state?.measurementEngine?.available === false}
+                    engineOutdated={!!w.state && w.state.measurementEngine?.fullScanC2M !== true}
+                    results={w.results}
+                    busy={w.busy}
+                    onCompare={w.compare}
+                  />
+                  <HeatmapPanel heatmap={heatmap} results={w.results} onView={setDisplay}/>
+                </>
               ) : (
-                <FindingsPanel
-                  results={w.results}
-                  findings={p?.findings ?? []}
+                <ScanPlacementPanel
+                  scans={(p?.uploads.scan ?? []).map(scan => scan.active ? {...scan, locked: !!p?.alignment.confirmed} : scan)}
+                  selectedId={w.scanSelected ? p?.scan_asset?.scanVersionId ?? null : pendingScanId}
+                  available={both}
                   busy={w.busy}
-                  onSave={w.save}
-                  onExport={w.exportCSV}
-                  onSelect={(i) => {
-                    const element =
-                      w.assets?.manifest.elements[
-                        w.results!.element_indices[i]
-                      ];
-                    if (element) {
-                      attempt(w.runtime?.select(element.guid));
-                      void w.selected({
-                        projectId: p!.id,
-                        modelVersionId: w.assets!.manifest.modelVersionId,
-                        guid: element.guid,
-                        point: w.results!.points[i],
-                      });
-                    }
+                  onSelect={scan => {
+                    w.clearScanSelection();
+                    setPendingScanId(scan.id);
+                    if (!scan.active) void w.activateUpload("scan", scan.id).then(ok => {
+                      if (!ok) setPendingScanId(current => current === scan.id ? null : current);
+                    });
+                  }}
+                  onLock={locked => {
+                    w.clearScanSelection();
+                    if (locked) w.unlock();
+                    else w.confirm();
                   }}
                 />
               )}
             </div>
-          </section>
-          <aside className="inspector-column">
-            <ModelInspector
-              results={w.results}
-              manifest={w.assets?.manifest ?? null}
-              selection={w.selection}
-              properties={w.properties}
-              navigation={w.navigation}
-              onSelect={(guid) => {
-                if (!guid) return;
-                attempt(w.runtime?.select(guid));
-                void w.selected({
-                  projectId: p!.id,
-                  modelVersionId: w.assets!.manifest.modelVersionId,
-                  guid,
-                });
-              }}
-              onFocus={() => attempt(w.runtime?.focus(w.selection!.guid))}
-              onIsolate={() => attempt(w.runtime?.isolate(w.selection!.guid))}
-            />
-            <div className="provenance">
-              <strong>Traceable by design</strong>
-              <p>
-                Model version, IFC GUID, alignment revision and sampled scope
-                stay linked to each comparison.
-              </p>
-              {p && (
-                <small>
-                  Alignment revision {p.alignment.revision} |{" "}
-                  {p.alignment.confirmed
-                    ? "confirmed"
-                    : "confirmation required"}
-                </small>
-              )}
-            </div>
           </aside>
         </main>
-      </div>
-    </div>
+    </>
   );
 }

@@ -1,6 +1,5 @@
 import type {
   ModelRuntime,
-  ModelSelection,
   ModelAssetSet,
   PreparedModelAssets,
 } from "../model/contracts";
@@ -9,24 +8,21 @@ import { useEffect, useRef, useState } from "react";
 export function ModelViewport({
   assets,
   onRuntime,
-  onSelection,
   onError,
 }: {
   assets: ModelAssetSet | PreparedModelAssets | null;
   onRuntime: (runtime: ModelRuntime | null) => void;
-  onSelection: (selection: ModelSelection) => void;
   onError: (message: string) => void;
 }) {
   const [loading, setLoading] = useState(false);
   const host = useRef<HTMLDivElement>(null);
-  const handlers = useRef({ onRuntime, onSelection, onError });
-  handlers.current = { onRuntime, onSelection, onError };
+  const handlers = useRef({ onRuntime, onError });
+  handlers.current = { onRuntime, onError };
   useEffect(() => {
     setLoading(!!assets);
     if (!assets || !host.current) return;
     let active = true;
     let runtime: ModelRuntime | undefined;
-    let unsubscribe: (() => void) | undefined;
     const element = host.current;
     void loadModel(assets, element)
       .then(async (next) => {
@@ -35,9 +31,6 @@ export function ModelViewport({
           return;
         }
         runtime = next;
-        unsubscribe = next.onSelection((selection) => {
-          if (active) handlers.current.onSelection(selection);
-        });
         setLoading(false);
         handlers.current.onRuntime(next);
       })
@@ -49,7 +42,6 @@ export function ModelViewport({
       });
     return () => {
       active = false;
-      unsubscribe?.();
       handlers.current.onRuntime(null);
       void runtime?.dispose();
     };

@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { chromium } from "playwright";
 import { build } from "esbuild";
 
-const source = "workshop-scan-bim-viewer/workshop.ifc";
+const source = "test_files/BS17-IFC.ifc";
 const before = createHash("sha256").update(await readFile(source)).digest("hex");
 const python = spawnSync(".venv/Scripts/python.exe", ["-c", `import json,ifcopenshell; from hemyrso.geometry import load_ifc; f=ifcopenshell.open('${source}'); e=f.by_type('IfcSlab')[0]; m=load_ifc('${source}'); assert any(x['guid']==e.GlobalId for x in m['elements']); print(json.dumps(dict(guid=e.GlobalId,name=e.Name,type=e.is_a(),expressID=e.id())))`], {encoding:"utf8"});
 assert.equal(python.status, 0, python.stderr);

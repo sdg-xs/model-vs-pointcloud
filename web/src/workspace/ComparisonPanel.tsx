@@ -1,103 +1,105 @@
 import { useState } from "react";
+import type { Results } from "../api/contracts";
 export type ComparisonSettings = {
   tolerance_m: number;
-  voxel_size_m: number;
-  point_cap: number;
+  voxel_size_m: number | null;
   region: { min: number[]; max: number[] } | null;
 };
 export function ComparisonPanel({
   ready,
   busy,
+  engineUnavailable,
+  engineOutdated,
+  results,
   onCompare,
 }: {
   ready: boolean;
   busy: boolean;
+  engineUnavailable: boolean;
+  engineOutdated: boolean;
+  results: Results | null;
   onCompare: (settings: ComparisonSettings) => void;
 }) {
   const [tolerance, setTolerance] = useState(20),
-    [cap, setCap] = useState(5000),
     [voxel, setVoxel] = useState(20),
+    [subsample, setSubsample] = useState(false),
     [scope, setScope] = useState(false),
     [bounds, setBounds] = useState(["0", "0", "0", "10", "10", "10"]);
+  const invalid = !Number.isFinite(tolerance) || tolerance <= 0 ||
+    (subsample && (!Number.isFinite(voxel) || voxel <= 0)) ||
+    (scope && bounds.some((v, i) =>
+      !v.trim() || !Number.isFinite(+v) || (i < 3 && +v >= +bounds[i + 3])));
   return (
-    <section className="panel">
+    <section className="panel comparison-panel" aria-label="Comparison settings">
       <h2>Compare geometry</h2>
-      <div className="field-row">
-        <label>
-          Tolerance (mm)
-          <input
-            aria-label="Tolerance (mm)"
-            type="number"
-            min="0.1"
-            step="0.1"
-            value={tolerance}
-            onChange={(e) => setTolerance(+e.target.value)}
-          />
-        </label>
-        <label>
-          Point cap
-          <input
-            aria-label="Point cap"
-            type="number"
-            min="1"
-            max="1000000"
-            value={cap}
-            onChange={(e) => setCap(+e.target.value)}
-          />
-        </label>
-      </div>
       <label>
-        Voxel size (mm)
+        Tolerance (mm)
         <input
+          aria-label="Tolerance (mm)"
           type="number"
-          min="1"
-          value={voxel}
-          onChange={(e) => setVoxel(+e.target.value)}
+          min="0.1"
+          step="0.1"
+          value={tolerance}
+          onChange={(e) => setTolerance(+e.target.value)}
         />
       </label>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={scope}
-          onChange={(e) => setScope(e.target.checked)}
-        />{" "}
-        Limit measurement region
-      </label>
-      {scope && (
-        <div className="bounds">
-          {bounds.map((v, i) => (
-            <label key={i}>
-              {i < 3 ? "Min" : "Max"} {"XYZ"[i % 3]}
-              <input
-                type="number"
-                step="any"
-                value={v}
-                onChange={(e) =>
-                  setBounds((b) =>
-                    b.map((x, j) => (i === j ? e.target.value : x)),
-                  )
-                }
-              />
-            </label>
-          ))}
-        </div>
+      <div className="comparison-options">
+        <label className="check">
+          <input type="checkbox" checked={subsample} onChange={(e) => setSubsample(e.target.checked)} />
+          Use voxel subsampling
+        </label>
+        {subsample && <label>
+          Voxel size (mm)
+          <input
+            type="number"
+            min="1"
+            value={voxel}
+            onChange={(e) => setVoxel(+e.target.value)}
+          />
+        </label>}
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={scope}
+            onChange={(e) => setScope(e.target.checked)}
+          />{" "}
+          Limit measurement region
+        </label>
+        {scope && (
+          <div className="bounds">
+            {bounds.map((v, i) => (
+              <label key={i}>
+                {i < 3 ? "Min" : "Max"} {"XYZ"[i % 3]}
+                <input
+                  type="number"
+                  step="any"
+                  value={v}
+                  onChange={(e) =>
+                    setBounds((b) =>
+                      b.map((x, j) => (i === j ? e.target.value : x)),
+                    )
+                  }
+                />
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+      {!ready && (
+        <p className="comparison-warning">{engineUnavailable ? "Build the CCCoreLib worker before comparing." : engineOutdated ? "Restart the application service to enable full-point C2M comparison." : "Upload both files and lock the checked scan placement in Review to compare."}</p>
       )}
+      {ready && invalid && <p className="comparison-warning">Enter positive finite settings and valid measurement bounds.</p>}
       <button
         className="primary full"
         disabled={
           !ready ||
           busy ||
-          !(tolerance > 0 && voxel > 0 && cap > 0) ||
-          (scope &&
-            bounds.some(
-              (v, i) => !Number.isFinite(+v) || (i < 3 && +v >= +bounds[i + 3]),
-            ))
+          invalid
         }
         onClick={() =>
           onCompare({
             tolerance_m: tolerance / 1000,
-            voxel_size_m: voxel / 1000,
-            point_cap: cap,
+            voxel_size_m: subsample ? voxel / 1000 : null,
             region: scope
               ? {
                   min: bounds.slice(0, 3).map(Number),
@@ -109,12 +111,17 @@ export function ComparisonPanel({
       >
         Run comparison
       </button>
-      {!ready && (
-        <small>Upload both files and confirm alignment to compare.</small>
-      )}
-      <small>
-        Display clipping and isolation never change the measurement scope.
-      </small>
+      {results?.sampling && <small className="comparison-result">
+        Last comparison: {results.sample_count.toLocaleString()} measured from {results.sampling.region_count.toLocaleString()} valid points in the selected region.
+        {results.sampling.capacity_limited
+          ? ` The estimated ${results.sampling.limiting_resource} budget limited the voxel sample; increase voxel size or narrow the region for fuller coverage.`
+          : results.sampling.mode === "full" ? " All eligible points were included." : " All occupied voxels at the selected size were included."}
+      </small>}
+      <small>CCCoreLib compares all valid points in the selected region unless voxel subsampling is enabled. Large runs require sufficient memory and disk space.</small>
+      <details className="comparison-details">
+        <summary>Measurement details</summary>
+        <p>Display clipping and isolation never change the measurement scope.</p>
+      </details>
     </section>
   );
 }

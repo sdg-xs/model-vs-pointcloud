@@ -3,7 +3,11 @@ import {
   IfcDecoderStream,
   IfcParserStream,
 } from "@thatopen/fragments";
-import { geometrySettings } from "./config";
+import * as WebIfc from "web-ifc";
+import { geometrySettings, nonPhysicalClasses } from "./config";
+const excluded = new Set(
+  nonPhysicalClasses.map((name) => (WebIfc as Record<string, unknown>)[name]),
+);
 self.onmessage = async ({ data }) => {
   try {
     const importer = new IfcImporter();
@@ -40,7 +44,11 @@ self.onmessage = async ({ data }) => {
           );
         project = entity;
       }
-      if (entity.Representation && entity.GlobalId?.value) {
+      if (
+        entity.Representation &&
+        entity.GlobalId?.value &&
+        !excluded.has(entity.type)
+      ) {
         candidates.push({ guid: entity.GlobalId.value, type: entity.type });
         importer.classes.elements.add(entity.type);
       }
@@ -61,6 +69,7 @@ self.onmessage = async ({ data }) => {
       throw Error(
         "Unsupported IFC length unit: requires explicit project SI metres/prefix",
       );
+    for (const type of excluded) importer.classes.elements.delete(type as number);
     const fragments = await importer.process({
       bytes: data.bytes,
       id: data.id,
