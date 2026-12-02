@@ -321,6 +321,7 @@ try {
       "selection identity",
     );
     const hit = new Vector3().fromArray(picked.point);
+    (window as any).proofModelHit = hit.toArray();
     const camera = (window as any).testModelCamera;
     const rayDirection = hit.clone().sub(camera.position.clone().add(new Vector3(...(window as any).testModelOrigin))).normalize();
     const scanEvents: any[] = [];
@@ -492,6 +493,41 @@ try {
     "source",
     result.sourceSha256,
   );
+  await page.evaluate(async (guid) => {
+    const m = await import("/adapter.js");
+    const { Vector3 } = await import("/math.js");
+    const runtime = await m.loadModel((window as any).proofAssets, document.getElementById("host"), {pickModelElements: false});
+    await runtime.isolate(guid);
+    await runtime.focus(guid);
+    const canvas = document.querySelector("canvas")!;
+    const rect = canvas.getBoundingClientRect();
+    const click = () => canvas.dispatchEvent(new MouseEvent("click", {
+      clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2,
+    }));
+    const modelEvents: any[] = [], scanEvents: any[] = [];
+    runtime.onSelection((event: any) => modelEvents.push(event));
+    runtime.onScanTransform((event: any) => scanEvents.push(event));
+    click();
+    await new Promise(resolve => setTimeout(resolve, 600));
+    if (modelEvents.length) throw Error("A viewport click selected a model element");
+    const point = new Vector3().fromArray((window as any).proofModelHit);
+    const camera = (window as any).testModelCamera;
+    const origin = new Vector3().fromArray((window as any).testModelOrigin);
+    const direction = point.clone().sub(camera.position.clone().add(origin)).normalize();
+    runtime.setScan({positions: new Float64Array(point.clone().addScaledVector(direction, 0.1).toArray())});
+    runtime.setDisplay({scan: true});
+    runtime.selectScan(true);
+    click();
+    await new Promise(resolve => setTimeout(resolve, 600));
+    if (scanEvents.length || modelEvents.length) throw Error("A model must occlude a scan without being selected");
+    runtime.setScan({positions: new Float64Array(point.clone().addScaledVector(direction, -0.1).toArray())});
+    click();
+    await new Promise(resolve => setTimeout(resolve, 600));
+    if (!scanEvents.some(event => event.type === "selected") || modelEvents.length)
+      throw Error("The visible scan must remain selectable without selecting the model");
+    await runtime.dispose();
+  }, expected[0].guid);
+  console.log("PASS disabled viewport model selection and preserved scan picking");
   const fragments = await page.evaluate(async (expected) => {
     const m = await import("/adapter.js");
     const check = (v: any, msg: string) => {
@@ -573,7 +609,7 @@ try {
     }
     for(let i=0;i<3;i++)patch.set(before.positions.subarray(before.indices[triangle+i]*3,before.indices[triangle+i]*3+3),i*3);
     const element=before.triangleElements[triangle/3];
-    runtime.setSurfaceHeatmap({positions:patch,distancesMm:new Float64Array([40]),elementIndices:new Uint32Array([element]),spacingM:.15,sampleCount:3},20);
+    runtime.setSurfaceHeatmap({positions:patch,distancesMm:new Float64Array([40]),elementIndices:new Uint32Array([element]),spacingM:.15,sampleCount:3},{min:0,max:80});
     const {Vector3}=await import('/math.js');
     const centre=new Vector3((patch[0]+patch[3]+patch[6])/3,(patch[1]+patch[4]+patch[7])/3,(patch[2]+patch[5]+patch[8])/3);
     // The camera lives in the render frame, which is the project frame minus a whole-metre origin.
@@ -598,7 +634,7 @@ try {
     await runtime.isolate(null);
     const after=runtime.getAnalysisMesh();
     if(before.positions.some((v,i)=>v!==after.positions[i]))throw Error('Heat map changed analysis positions');
-    runtime.setSurfaceHeatmap(null,20);
+    runtime.setSurfaceHeatmap(null,{min:0,max:80});
     await runtime.dispose();
   });
   console.log('PASS surface heatmap GUID picking, clipping/layer visibility and canonical geometry invariance');

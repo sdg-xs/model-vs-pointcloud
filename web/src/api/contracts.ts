@@ -1,6 +1,6 @@
 import type { ModelAssetSet, PreparedModelAssets } from '../model/contracts';
 export interface ExpectedVersions { projectId:string; modelVersionId:string|null; scanVersionId:string|null; alignmentRevision:number }
-export interface Job { status:string; stage:string; error:string|null }
+export interface Job { status:string; stage:string; error:string|null; kind?:'comparison' }
 export interface Alignment { matrix:number[][]; revision:number; confirmed:boolean; rms_mm:number|null; residuals_mm:number[]; source?:'ply-header-offset'|'manual-transform'; offset?:number[] }
 export interface WorkspaceSummary { projectId:string; name:string; status:string }
 export type UploadKind = 'model'|'scan';

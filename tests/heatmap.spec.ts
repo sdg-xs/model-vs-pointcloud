@@ -3,14 +3,22 @@ import { heatColour, heatColours } from '../web/src/heatmap/colours';
 import { buildSurfaceSupport } from '../web/src/heatmap/surface-support';
 import { computeSupport } from '../web/src/heatmap/compute-support';
 
-const green=heatColour(20,20), yellow=heatColour(40,20), red=heatColour(80,20);
+const range={min:0,max:80};
+const green=heatColour(20,range), yellow=heatColour(40,range), red=heatColour(80,range);
 assert.ok(green[1]>green[0] && green[1]>green[2]);
 assert.ok(yellow[0]>.8 && yellow[1]>.6 && yellow[2]<.2);
 assert.ok(red[0]>.8 && red[1]<.4);
-assert.deepEqual(heatColour(8000,20),red);
-assert.throws(()=>heatColour(0,0),/positive/);
-assert.throws(()=>heatColour(NaN,20),/finite/);
-assert.equal(heatColours(new Float64Array([0,10,40]),20).length,9);
+assert.deepEqual(heatColour(8000,range),red);
+const shiftedRange={min:10,max:50};
+assert.deepEqual(heatColour(0,shiftedRange),heatColour(10,shiftedRange));
+assert.deepEqual(heatColour(20,shiftedRange),green);
+assert.deepEqual(heatColour(30,shiftedRange),yellow);
+assert.deepEqual(heatColour(50,shiftedRange),red);
+assert.deepEqual(heatColour(100,shiftedRange),red);
+assert.throws(()=>heatColour(0,{min:10,max:10}),/range/);
+assert.throws(()=>heatColour(0,{min:-1,max:10}),/range/);
+assert.throws(()=>heatColour(NaN,range),/finite/);
+assert.equal(heatColours(new Float64Array([0,10,40]),range).length,9);
 
 const mesh={positions:new Float64Array([0,0,0,.09,0,0,0,.09,0]),indices:new Uint32Array([0,1,2]),triangleElements:new Uint32Array([7])};
 for(const offset of [0,.01,.04]) {

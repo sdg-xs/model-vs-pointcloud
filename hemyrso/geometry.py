@@ -291,7 +291,7 @@ def _automatic_scan_points(path, matrix, bounds, voxel_mm, capacity, progress, l
             if voxel_mm is None:
                 if eligible_count > capacity:
                     raise RuntimeError(f'Estimated {limiting_resource} is insufficient for all selected points; '
-                                       'narrow the region or explicitly enable voxel sampling')
+                                       'use a smaller scan or free system resources')
                 chunks.append(points)
             else:
                 retained = _voxel_sample(np.concatenate([retained, points]), voxel_mm / 1000)

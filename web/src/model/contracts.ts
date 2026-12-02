@@ -91,7 +91,7 @@ export type ScanTransformEvent =
   | { type: "selected" | "deselected" | "start" | "cancel" }
   | { type: "commit"; matrix: number[] };
 export interface ModelRuntime {
-  setSurfaceHeatmap(data: import('../heatmap/surface-support').SurfaceSupport | null, toleranceMm: number): void;
+  setSurfaceHeatmap(data: import('../heatmap/surface-support').SurfaceSupport | null, range: import('../heatmap/colours').ColourRange): void;
   getNavigation(): Promise<NavigationNode>;
   select(guid: string): Promise<void>;
   focus(guid: string): Promise<void>;

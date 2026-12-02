@@ -20,14 +20,18 @@ function suspectColours(suspect:boolean[]) {
 }
 export function useHeatmap(runtime:ModelRuntime|null,results:Results|null) {
   const [enabled,setEnabled]=useState(true),[direction,setDirection]=useState('scan');
-  const [colourTolerance,setColourTolerance]=useState(20),[spacingMm,setSpacingMm]=useState(300);
+  const [colourMin,setColourMin]=useState('0'),[colourMax,setColourMax]=useState('80'),[spacingMm,setSpacingMm]=useState(300);
   const [retry,setRetry]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [support,setSupport]=useState<{runtime:ModelRuntime;results:Results;spacing:number;data:SurfaceSupport}|null>(null);
   const cached=useRef(support);
   const resultPositions=useMemo(()=>results?flattenPoints(results.points):null,[results]);
   const key=results?.id;
-  useEffect(()=>{setColourTolerance(results?.tolerance_mm ?? 20);setError('');},[key]);
-  const validTolerance=Number.isFinite(colourTolerance)&&colourTolerance>0;
+  useEffect(()=>{setError('');},[key]);
+  const range=useMemo(()=>{
+    const min=Number(colourMin),max=Number(colourMax);
+    return colourMin.trim() && colourMax.trim() && Number.isFinite(min) && Number.isFinite(max) &&
+      min>=0 && max>min && Number.isFinite(max-min) ? {min,max} : null;
+  },[colourMin,colourMax]);
   const validSpacing=Number.isFinite(spacingMm)&&spacingMm>=10&&spacingMm<=5000;
   useEffect(()=>{
     if(!runtime||!results||!resultPositions||!enabled||direction!=='model'){setBusy(false);return;}
@@ -50,21 +54,21 @@ export function useHeatmap(runtime:ModelRuntime|null,results:Results|null) {
   useEffect(()=>{
     if(!runtime)return;
     try {
-      runtime.setResults(results && resultPositions && !(enabled&&direction==='model') ? {
+      runtime.setResults(results && resultPositions && !(enabled&&direction==='model') && (!enabled||range) ? {
         positions:resultPositions,
-        colors:enabled&&validTolerance ? heatColours(results.distances_mm,colourTolerance) :
+        colors:enabled&&range ? heatColours(results.distances_mm,range) :
           suspectColours(results.suspect),
       }:null);
-      runtime.setSurfaceHeatmap(enabled&&direction==='model'&&validTolerance&&support?.runtime===runtime&&support.results===results&&support.spacing===spacingMm ? support.data:null,colourTolerance);
+      runtime.setSurfaceHeatmap(enabled&&direction==='model'&&range&&support?.runtime===runtime&&support.results===results&&support.spacing===spacingMm ? support.data:null,range ?? {min:0,max:80});
     } catch(e){setError(e instanceof Error?e.message:String(e));}
     return()=>{
       // The viewport may already have disposed this runtime during project replacement.
-      try {runtime.setSurfaceHeatmap(null,20);runtime.setResults(null);} catch {}
+      try {runtime.setSurfaceHeatmap(null,{min:0,max:80});runtime.setResults(null);} catch {}
     };
-  },[runtime,results,resultPositions,enabled,direction,colourTolerance,validTolerance,support,spacingMm]);
+  },[runtime,results,resultPositions,enabled,direction,range,support,spacingMm]);
   useEffect(()=>{setSupport(null);cached.current=null;},[runtime,results]);
-  return {enabled,setEnabled,direction,setDirection,colourTolerance,setColourTolerance,spacingMm,setSpacingMm,
-    busy,error:!validTolerance?'Colour tolerance must be positive and finite':error,
+  return {enabled,setEnabled,direction,setDirection,colourMin,setColourMin,colourMax,setColourMax,range,spacingMm,setSpacingMm,
+    busy,error,
     support:support?.runtime===runtime&&support.results===results&&support.spacing===spacingMm?support.data:null,
     retry:()=>setRetry(v=>v+1)};
 }

@@ -24,7 +24,7 @@ export function ModelViewport({
     let active = true;
     let runtime: ModelRuntime | undefined;
     const element = host.current;
-    void loadModel(assets, element)
+    void loadModel(assets, element, { pickModelElements: false })
       .then(async (next) => {
         if (!active) {
           await next.dispose();

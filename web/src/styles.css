@@ -451,6 +451,23 @@ main {
   color: #1769e0;
   box-shadow: 0 1px 4px #0023401a;
 }
+.scan-rendering {
+  gap: 1px;
+  border: 1px solid #c9d6e5;
+  border-radius: 999px;
+  background: #e9eef5;
+}
+.viewer-toolbar .scan-rendering button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  border-radius: 999px;
+  color: #526581;
+}
+.viewer-toolbar .scan-rendering button[aria-pressed="true"] {
+  color: #1769e0;
+}
 .check {
   display: flex;
   flex-direction: row;
@@ -633,11 +650,6 @@ main {
 }
 .pair-grid {
   margin-bottom: 12px;
-}
-.bounds {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
 }
 .workflow-content small {
   display: block;
@@ -850,25 +862,17 @@ details p {
   margin: 3px 0 10px;
   white-space: pre-wrap;
 }
-.comparison-panel, .heatmap-panel { display: flex; flex-direction: column; gap: 10px; }
-.comparison-panel h2, .heatmap-panel h2 { margin: 0; }
-.comparison-panel label, .heatmap-panel label { margin: 0; }
+.comparison-panel { display: flex; flex-direction: column; gap: 10px; }
+.comparison-panel h2 { margin: 0; }
+.comparison-panel label { margin: 0; }
 .comparison-panel small { margin: 0; line-height: 1.5; }
-.comparison-options { display: flex; flex-direction: column; gap: 8px; padding: 10px; background: #f7faff; border: 1px solid var(--border); border-radius: 7px; }
-.comparison-options .check { min-height: 22px; font-size: 11px; }
-.comparison-options .bounds { gap: 6px; }
-.comparison-options .bounds label { font-size: 10px; }
+.colour-range-title { display: block; margin-bottom: 6px; font-size: 11px; color: #526581; }
+.colour-range-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.colour-range-fields label { min-width: 0; }
+.colour-range-fields input { width: 100%; }
 .comparison-warning { padding: 8px 10px; border-radius: 7px; background: #fff7e8; color: #825314; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
+.comparison-progress { margin: 0; padding: 9px 10px; border-radius: 7px; background: #eef5ff; color: #344e70; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere; }
 .comparison-result { padding: 9px 10px; border-radius: 7px; background: #eef5ff; color: #344e70; }
-.comparison-details { margin: 0; color: #526581; line-height: 1.5; }
-.comparison-details summary { cursor: pointer; color: #1769e0; font-weight: 500; }
-.comparison-details p { margin-top: 6px; line-height: 1.5; }
-.heatmap-panel { margin-top: 12px; }
-.heatmap-panel > .check { min-height: 22px; font-size: 11px; }
-.heatmap-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
-.heatmap-controls label { min-width: 0; }
-.heatmap-controls label:first-child { grid-column: 1 / -1; }
-.heatmap-controls input, .heatmap-controls select { width: 100%; }
 .distance-scale {
   position: absolute;
   top: 12px;
@@ -889,8 +893,4 @@ details p {
 .distance-scale-labels span:nth-child(3) { left: 50%; transform: translateX(-50%); }
 .distance-scale-labels span:nth-child(4) { right: 0; }
 .distance-scale-ramp { height: 12px; border-radius: 5px; }
-.heatmap-panel p { font-size: 10px; color: #526581; line-height: 1.6; overflow-wrap: anywhere; }
-.heatmap-panel .distance-map-summary { padding: 9px 10px; background: #eef5ff; border-radius: 7px; color: #344e70; }
-.heatmap-scope { border-top: 1px solid var(--border); padding-top: 9px; }
-.heatmap-error { font-size: 11px; color: #a32929; }
 .heatmap-notice { margin-top: 8px; font-size: 11px; color: #a32929; }
