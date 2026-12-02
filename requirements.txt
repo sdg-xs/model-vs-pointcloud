@@ -1,0 +1,10 @@
+numpy==2.4.6
+scipy==1.17.1
+trimesh==5.1.1
+rtree==1.4.1
+ifcopenshell==0.9.0.post1
+fastapi==0.146.0
+uvicorn==0.54.0
+pytest==9.1.1
+httpx==0.28.1
+python-multipart==0.0.22

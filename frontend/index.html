@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#002340" />
+    <title>Hemyrso · Scan review</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <a href="#workspace" class="skip">Skip to workspace</a>
+    <aside class="sidebar">
+      <a href="#" class="brand" aria-label="Hemyrso home"
+        ><span class="hemy-word">Hemy<span>360</span></span
+        ><small>Hemyrso</small></a
+      >
+      <div class="nav-label">WORKSPACE</div>
+      <nav aria-label="Main navigation">
+        <a href="#workspace" class="active"><span>▧</span> Scan review</a
+        ><a href="#project-panel"><span>▱</span> Local project</a
+        ><a href="#findings-panel"
+          ><span>▤</span> Findings
+          <span id="finding-count" class="nav-count">0</span></a
+        >
+      </nav>
+      <div class="sidebar-foot">
+        <span class="local-dot"></span> Local workspace
+        <p>Project files stay on this computer.</p>
+        <small>HEMYRSO / PREVIEW</small>
+      </div>
+    </aside>
+    <div class="app">
+      <header class="topbar">
+        <span>HEMYRSO <span class="breadcrumb">/ Scan-to-BIM review</span></span
+        ><span class="local-badge"><i></i> Local processing</span>
+      </header>
+      <main>
+        <div class="page-heading">
+          <div>
+            <div class="eyebrow">QUALITY & VERIFICATION</div>
+            <h1>Scan review</h1>
+            <p>
+              Inspect the overlay. Measure the evidence. Review each finding.
+            </p>
+          </div>
+          <a class="button secondary" href="#project-panel"
+            >Manage project <span>↗</span></a
+          >
+        </div>
+        <div id="error" class="error" role="alert" hidden></div>
+        <details id="project-panel" class="card project-panel" open>
+          <summary>
+            <span>Local project</span
+            ><span id="project-name" class="muted"
+              >Create or reopen a workspace</span
+            >
+          </summary>
+          <div class="project-body">
+            <form id="import-form">
+              <div class="source-grid">
+                <label
+                  >IFC model path<input
+                    id="ifc-path"
+                    required
+                    placeholder="C:\\Project\\model.ifc" /></label
+                ><label
+                  >Gaussian splat PLY path<input
+                    id="scan-path"
+                    required
+                    placeholder="C:\\Project\\scan.ply" /></label
+                ><label
+                  >Project output directory<input
+                    id="output-dir"
+                    required
+                    placeholder="C:\\Project\\review"
+                /></label>
+              </div>
+              <div class="row">
+                <button type="submit" id="import-button">Import sources</button
+                ><button type="button" class="secondary" id="open-project">
+                  Open existing project</button
+                ><span class="hint"
+                  >Enter local file paths. Source files remain unchanged.</span
+                >
+              </div>
+            </form>
+          </div>
+        </details>
+        <div class="status-bar" role="status" aria-live="polite">
+          <span class="status-dot" id="status-dot"></span
+          ><strong id="job-status">Connecting to local service…</strong
+          ><span id="project-path" class="muted"></span>
+        </div>
+        <div class="metrics">
+          <div class="card metric">
+            <span>MODEL ELEMENTS</span><strong id="model-count">—</strong
+            ><small>IFC world frame · metres</small>
+          </div>
+          <div class="card metric">
+            <span>SCAN PREVIEW</span><strong id="scan-count">—</strong
+            ><small id="preview-caption">Bounded display sample</small>
+          </div>
+          <div class="card metric">
+            <span>ALIGNMENT</span
+            ><strong id="alignment-badge">Unconfirmed</strong
+            ><small id="alignment-caption">Explicit review required</small>
+          </div>
+          <div class="card metric">
+            <span>ACTIVE COMPARISON</span><strong id="result-count">—</strong
+            ><small id="run-caption">No measured samples</small>
+          </div>
+        </div>
+        <section
+          id="workspace"
+          class="workspace"
+          aria-label="3D review workspace"
+        >
+          <div class="viewer-card card">
+            <div class="panel-heading">
+              <h2>Model & scan</h2>
+              <span class="pill">3D workspace</span>
+            </div>
+            <div class="viewer-tools">
+              <div class="row compact">
+                <label class="check"
+                  ><input id="show-model" type="checkbox" checked />
+                  Model</label
+                ><label class="check"
+                  ><input id="show-scan" type="checkbox" checked /> Scan</label
+                ><label class="check"
+                  ><input id="show-results" type="checkbox" checked />
+                  Measurements</label
+                >
+              </div>
+              <button id="fit" class="secondary" type="button">Fit view</button>
+            </div>
+            <div
+              id="view-controls" class="view-controls"
+            ></div>
+            <div
+              id="viewport"
+              tabindex="0"
+              aria-label="3D model and scan. Drag to orbit, right drag to pan, scroll to zoom."
+            >
+              <div id="viewer-empty">
+                <div class="empty-icon">▧</div>
+                <h3>Your model, in context</h3>
+                <p>
+                  Import or reopen a local project to inspect the model and scan
+                  together.
+                </p>
+              </div>
+              <div class="view-label">
+                PERSPECTIVE <span>/ Z UP / METRES</span>
+              </div>
+              <div class="axis-label" aria-hidden="true">
+                Z ↑ &nbsp; X ↗ &nbsp; Y →
+              </div>
+            </div>
+            <div class="viewer-footer">
+              <span>Drag to orbit · Right drag to pan · Scroll to zoom</span
+              ><span id="pick-hint">Click a model surface to inspect</span>
+            </div>
+            <div class="legend">
+              <span><i class="swatch neutral"></i> Unassessed model</span
+              ><span><i class="swatch scan"></i> Scan preview</span
+              ><span><i class="swatch within"></i> Within threshold</span
+              ><span><i class="swatch suspect"></i> Suspected deviation</span>
+            </div>
+            <div class="selection" id="selection-info">
+              No selection · Select an IFC surface or measured point.
+            </div>
+          </div>
+          <aside class="controls card" aria-label="Review controls">
+            <section id="alignment-panel">
+              <div class="section-title">
+                <span class="step">1</span>
+                <h2>Review alignment</h2>
+              </div>
+              <p class="hint">
+                Use at least three non-collinear corresponding points, or
+                confirm the initial overlay after inspection.
+              </p>
+              <label
+                >Viewport selection mode<select id="pick-mode">
+                  <option value="inspect">
+                    Inspect elements / measurements
+                  </option>
+                  <option value="source">Pick scan control point</option>
+                  <option value="target">Pick model control point</option>
+                </select></label
+              >
+              <div class="pair-count">
+                <strong id="pair-status">0 complete pairs</strong
+                ><button class="text-button" id="clear-pairs" type="button">
+                  Clear pairs
+                </button>
+              </div>
+              <ol id="pair-list" class="pair-list"></ol>
+              <details class="numeric-pairs">
+                <summary>Enter exact correspondence (m)</summary>
+                <div class="coordinate-entry">
+                  <fieldset>
+                    <legend>Scan common-frame point</legend>
+                    <div class="xyz" id="source-inputs"></div>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Model world-frame point</legend>
+                    <div class="xyz" id="target-inputs"></div>
+                  </fieldset>
+                  <button type="button" id="add-pair" class="secondary">
+                    Add point pair
+                  </button>
+                </div>
+              </details>
+              <div class="row">
+                <button id="solve" class="secondary" disabled>
+                  Solve alignment</button
+                ><button id="reset" class="secondary" disabled>Reset</button>
+              </div>
+              <div id="residuals" class="hint"></div>
+              <button id="confirm" class="full" disabled>
+                Confirm alignment
+              </button>
+              <p class="hint">
+                Confirmation accepts this overlay for comparison. Residuals
+                describe control-pair fit, not survey accuracy.
+              </p>
+            </section>
+            <section id="comparison-panel">
+              <div class="section-title">
+                <span class="step">2</span>
+                <h2>Compare a region</h2>
+              </div>
+              <label class="check"
+                ><input type="checkbox" id="use-region" /> Limit to
+                region</label
+              >
+              <fieldset id="region-fields" disabled>
+                <legend>Model coordinates · metres</legend>
+                <div class="bounds-header">
+                  <span>Axis</span><span>Minimum</span><span>Maximum</span>
+                </div>
+                <div id="bounds-inputs"></div>
+                <button class="text-button" id="model-bounds" type="button">
+                  Use full model bounds
+                </button>
+              </fieldset>
+              <div id="comparison-settings">
+                <label
+                  >Distance threshold (mm)<input
+                    id="tolerance"
+                    type="number"
+                    min="0.001"
+                    step="any"
+                    value="20"
+                    required
+                /></label>
+                <p class="hint">
+                  20 mm is a provisional development threshold.
+                </p>
+                <div class="two-col">
+                  <label
+                    >Sampling voxel (mm)<input
+                      id="voxel"
+                      type="number"
+                      min="0.001"
+                      step="any"
+                      value="20"
+                      required /></label
+                  ><label
+                    >Maximum analysis points<input
+                      id="max-points"
+                      type="number"
+                      min="1"
+                      max="1000000"
+                      step="1"
+                      value="100000"
+                      required
+                  /></label>
+                </div>
+              </div>
+              <button id="compare" class="full" disabled>Run comparison</button>
+              <p id="compare-gate" class="hint">
+                Confirm alignment to enable comparison.
+              </p>
+              <div id="run-info" class="run-info" hidden></div>
+            </section>
+          </aside>
+        </section>
+        <section id="ifc-panel" class="card ifc-panel" aria-label="IFC navigation and properties"></section>
+        <details class="card evidence" id="evidence-panel">
+          <summary>
+            Import evidence & coordinate extents
+            <span class="muted">Sampling and unsupported geometry</span>
+          </summary>
+          <div id="evidence" class="project-body">
+            Open a project to inspect import evidence.
+          </div>
+        </details>
+        <section id="findings-panel" class="card findings-panel">
+          <div class="panel-heading">
+            <div>
+              <h2>Findings & review</h2>
+              <p class="hint">
+                Distances identify candidates. Clutter and unmodelled objects
+                can also produce outliers. Unobserved areas remain unassessed.
+              </p>
+            </div>
+            <div class="export">
+              <label class="check"
+                ><input id="export-all" type="checkbox" /> Include all
+                states</label
+              ><a
+                href="/api/export.csv"
+                download
+                class="button secondary"
+                id="export-csv"
+                >Download CSV</a
+              >
+            </div>
+          </div>
+          <div class="findings-grid">
+            <div class="finding-list-wrap">
+              <label class="sample-index"
+                >Measured sample index
+                <div class="row">
+                  <input
+                    id="sample-index"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value="0"
+                  /><button
+                    id="inspect-sample"
+                    type="button"
+                    class="secondary"
+                    disabled
+                  >
+                    Inspect sample
+                  </button>
+                </div></label
+              >
+              <div id="findings-list">
+                <p class="empty-text">
+                  No reviewed findings yet. Select a measured sample after
+                  comparison.
+                </p>
+              </div>
+            </div>
+            <div class="review-editor">
+              <div class="eyebrow">SELECTED EVIDENCE</div>
+              <h3 id="review-title">No sample selected</h3>
+              <p id="sample-detail" class="hint">
+                Click a coloured measurement or enter its sample index.
+              </p>
+              <label
+                >Review state<select id="review-state" disabled>
+                  <option value="unreviewed">Unreviewed</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="dismissed">Dismissed</option>
+                </select></label
+              ><label
+                >Review notes<textarea
+                  id="review-notes"
+                  rows="3"
+                  disabled
+                  placeholder="Record what you observed and why you made this decision."
+                ></textarea></label
+              ><button id="save-finding" disabled>Save finding</button
+              ><span class="hint" id="save-status" role="status"></span>
+            </div>
+          </div>
+        </section>
+        <footer class="page-footer">
+          HEMYRSO · LOCAL DEVIATION REVIEW
+          <span>Unsigned surface distances · Human review required</span>
+        </footer>
+      </main>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "name": "hemyrso-local-review",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config vite.config.ts",
+    "build": "node frontend/build.mjs",
+    "test:ui": "node tests/ui-smoke.mjs",
+    "test:ifc": "node tests/ifc-data-smoke.mjs",
+    "test:model": "tsx tests/model-pipeline.spec.ts",
+    "test:heatmap": "tsx tests/heatmap.spec.ts",
+    "dev:web": "vite --config vite.config.ts",
+    "build:web": "vite build --config vite.config.ts",
+    "typecheck": "tsc -p web/tsconfig.json",
+    "test:web": "tsx tests/scan-points.spec.ts && tsx tests/dev-proxy.spec.ts && tsx tests/web-workspace.spec.ts"
+  },
+  "dependencies": {
+    "@sparkjsdev/spark": "2.4.0",
+    "@thatopen/components": "3.4.9",
+    "@thatopen/fragments": "3.4.8",
+    "camera-controls": "3.1.2",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "three": "0.182.0",
+    "web-ifc": "0.0.77"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.1.16",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "@types/three": "0.182.0",
+    "esbuild": "0.25.11",
+    "playwright": "1.56.1",
+    "tailwindcss": "4.1.16",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vite": "7.3.7"
+  }
+}
