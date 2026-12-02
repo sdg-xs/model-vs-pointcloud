@@ -16,7 +16,6 @@ import type {
   ScanTool,
 } from "../model/contracts";
 import type { Pair } from "./AlignmentPanel";
-import type { ComparisonSettings } from "./ComparisonPanel";
 const flattenMatrix = (matrix: number[][]) =>
   Array.from({ length: 16 }, (_, i) => matrix[i % 4][Math.floor(i / 4)]);
 export function useWorkspace() {
@@ -455,6 +454,9 @@ export function useWorkspace() {
     runtime,
   ]);
   const serverBusy = ["running", "queued"].includes(state?.job.status ?? "");
+  const comparisonProgress = serverBusy && state?.job.kind === "comparison"
+    ? state.job.stage
+    : busy && status === "Starting comparison" ? status : null;
   return {
     state,
     projects,
@@ -502,7 +504,8 @@ export function useWorkspace() {
     uploading:
       busy &&
       /^(Converting IFC|Reading Fragments|Uploading site scan|Saving model assets)/.test(status),
-    status: serverBusy ? `${state?.job.stage} | ` : status,
+    status: comparisonProgress ? "Comparing" : serverBusy ? `${state?.job.stage} | ` : status,
+    comparisonProgress,
     error: error || state?.job.error || "",
     setError,
     open,
@@ -536,13 +539,12 @@ export function useWorkspace() {
       void action("Unlocking scan placement", () =>
         client.unlockAlignment(state!.project!.alignment.revision),
       ),
-    compare: (s: ComparisonSettings) =>
+    compare: () =>
       void action("Starting comparison", () =>
         client.compare({
-          tolerance_mm: s.tolerance_m * 1000,
-          ...(s.voxel_size_m === null ? {} : {voxel_mm: s.voxel_size_m * 1000}),
+          tolerance_mm: 20,
           sampling_mode: "automatic",
-          bounds: s.region ? [s.region.min, s.region.max] : null,
+          bounds: null,
         }),
       ),
     save: (finding: Finding) =>

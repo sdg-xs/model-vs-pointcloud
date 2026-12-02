@@ -6,7 +6,7 @@ import { SectionControls } from "./SectionControls";
 import { ViewerToolbar, type DisplayPreset } from "./ViewerToolbar";
 import { ScanPlacementPanel } from "./ScanPlacementPanel";
 import { ComparisonPanel } from "./ComparisonPanel";
-import { DistanceScale, HeatmapPanel } from './HeatmapPanel';
+import { DistanceScale } from './HeatmapPanel';
 import { useHeatmap } from './useHeatmap';
 import type { UploadKind } from "../api/contracts";
 export function App() {
@@ -72,13 +72,13 @@ export function App() {
   const showSplat = !!splat?.count && splatVisible && scanVisible &&
     !(heatmap.enabled && !!w.results && heatmap.direction === "scan");
   const showDistanceScale = !!w.results && !w.scanDragging && heatmap.enabled &&
-    Number.isFinite(heatmap.colourTolerance) && heatmap.colourTolerance > 0 &&
+    !!heatmap.range &&
     (heatmap.direction === "scan" ? scanVisible : modelVisible && !!heatmap.support && !heatmap.busy);
   useEffect(() => {
     w.runtime?.setDisplay({
       model: modelVisible,
       scan: scanVisible && !showSplat && !(heatmap.enabled && !!w.results && heatmap.direction === 'scan'),
-      results: scanVisible && ((heatmap.enabled && heatmap.direction === 'scan') || modelVisible),
+      results: scanVisible && ((heatmap.enabled && heatmap.direction === 'scan') || (modelVisible && !showSplat)),
       splat: showSplat,
     });
   }, [w.runtime, modelVisible, scanVisible, heatmap.enabled, heatmap.direction, w.results, showSplat]);
@@ -196,7 +196,13 @@ export function App() {
                 scanPointCount={w.scanPointCount}
                 scanLoading={w.scanLoading}
                 splatVisible={splatVisible}
-                onSplatVisible={setSplatVisible}
+                scanVisible={scanVisible}
+                scanHeatmap={heatmap.enabled && !!w.results && heatmap.direction === "scan"}
+                onSplatVisible={(on) => {
+                  setSplatVisible(on);
+                  if (on && heatmap.enabled && w.results && heatmap.direction === "scan")
+                    heatmap.setEnabled(false);
+                }}
                 distanceMapAvailable={!!w.results && !!w.runtime}
                 distanceMapEnabled={heatmap.enabled && !!w.results}
                 onToggleDistanceMap={() => {
@@ -210,20 +216,22 @@ export function App() {
                 onFit={() => attempt(w.runtime?.fit())}
                 onShowAll={() => { setOverrides({}); attempt(w.runtime?.isolate(null)); }}
               />
-              {showDistanceScale && <DistanceScale tolerance={heatmap.colourTolerance}/>}
+              {showDistanceScale && heatmap.range && <DistanceScale range={heatmap.range}/>}
             </div>
             <footer className="viewer-footer">
               <span>PROJECT METRES | Z UP</span>
-              <span>Drag to orbit | Scroll to zoom | Click to select</span>
+              <span>Drag to orbit | Scroll to zoom</span>
             </footer>
           </section>
           <aside className="inspector-column" aria-label="Review workspace">
             <div className="workflow-status">
               <p role="status" aria-label="Project status">{w.status}</p>
-              <p>Measurement engine: {w.state?.measurementEngine?.name ?? "BIMvsCloud (legacy)"}{w.state?.measurementEngine && !w.state.measurementEngine.available ? " — worker not installed" : ""}</p>
             </div>
-            {w.results && heatmap.error && tab !== "Compare" && <div className="heatmap-notice" role="alert">
-              Distance map: {heatmap.error} <button onClick={() => setTab("Compare")}>Distance map settings</button>
+            {w.results && heatmap.error && <div className="heatmap-notice" role="alert">
+              Distance map: {heatmap.error} <button onClick={heatmap.retry}>Retry distance map</button>
+            </div>}
+            {w.results && heatmap.enabled && !heatmap.range && tab !== "Compare" && <div className="heatmap-notice" role="alert">
+              Distance map hidden: invalid colour range. <button onClick={() => setTab("Compare")}>Distance map settings</button>
             </div>}
             <div className="workflow-tabs">
               {["Review", "Compare"].map((t) => (
@@ -240,14 +248,15 @@ export function App() {
               {tab === "Compare" ? (
                 <>
                   <ComparisonPanel
+                    heatmap={heatmap}
                     ready={both && !!p?.alignment.confirmed && !!w.state?.measurementEngine?.available && !!w.state.measurementEngine.fullScanC2M}
                     engineUnavailable={w.state?.measurementEngine?.available === false}
                     engineOutdated={!!w.state && w.state.measurementEngine?.fullScanC2M !== true}
                     results={w.results}
                     busy={w.busy}
+                    progress={w.comparisonProgress}
                     onCompare={w.compare}
                   />
-                  <HeatmapPanel heatmap={heatmap} results={w.results} onView={setDisplay}/>
                 </>
               ) : (
                 <ScanPlacementPanel

@@ -237,6 +237,39 @@ def test_automatic_comparison_uses_original_scan_and_persists_provenance(tmp_pat
         assert client.get('/api/results').json()['id'] == sampled['id']
 
 
+def test_comparison_job_exposes_kind_while_running(tmp_path, monkeypatch):
+    from threading import Event
+    from hemyrso import geometry
+
+    started, release = Event(), Event()
+    original = geometry.compare_native
+
+    def blocked(*args, **kwargs):
+        started.set()
+        assert release.wait(10)
+        return original(*args, **kwargs)
+
+    app = create_app(root=tmp_path, import_scan=scan)
+    with TestClient(app, base_url='http://127.0.0.1:8765') as client:
+        pid = client.post('/api/workspaces', json={'name':'Progress'}).json()['projectId']
+        assert upload_model(client, pid).status_code == 200
+        assert client.post('/api/scan-assets', data=dict(projectId=pid, expected=json.dumps(expected(client))),
+                           files={'file':('scan.ply', b'SCAN')}).status_code == 200
+        assert wait(client)['job']['status'] == 'ready'
+        assert client.post('/api/alignment/confirm', json={'expected':expected(client)}).status_code == 200
+        monkeypatch.setattr(geometry, 'compare_native', blocked)
+        try:
+            response = client.post('/api/compare', json={'expected':expected(client)})
+            assert response.status_code == 200
+            assert response.json()['job']['kind'] == 'comparison'
+            assert started.wait(5)
+            job = client.get('/api/state').json()['job']
+            assert job['status'] == 'running' and job['kind'] == 'comparison'
+        finally:
+            release.set()
+        assert wait(client)['job']['status'] == 'ready'
+
+
 def test_scan_placements_and_locks_follow_model_scan_pair(tmp_path):
     with TestClient(create_app(root=tmp_path, import_scan=scan), base_url='http://127.0.0.1:8765') as client:
         pid = client.post('/api/workspaces', json={'name':'Placements'}).json()['projectId']

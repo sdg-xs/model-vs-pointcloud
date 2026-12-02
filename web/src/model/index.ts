@@ -326,6 +326,7 @@ export async function readAnalysisMesh(
 export async function loadModel(
   assets: PreparedModelAssets | ModelAssetSet,
   host: HTMLElement,
+  { pickModelElements = true }: { pickModelElements?: boolean } = {},
 ): Promise<ModelRuntime> {
   const read = async (key: "mesh" | "fragments") => {
     const blob =
@@ -782,14 +783,14 @@ export async function loadModel(
         results = data ? points(data, true) : undefined;
         if (results) results.visible = display.results;
       },
-      setSurfaceHeatmap(data, toleranceMm) {
+      setSurfaceHeatmap(data, range) {
         ensure();
         disposeSurface();
         model.object.visible = display.model;
         if (!data) return;
         if (data.positions.length !== data.distancesMm.length * 9 || data.elementIndices.length !== data.distancesMm.length)
           throw Error('Invalid surface heat map layout');
-        const colours = heatColours(data.distancesMm, toleranceMm, 3);
+        const colours = heatColours(data.distancesMm, range, 3);
         const byElement = new Map<number, number[]>();
         for (let i=0;i<data.elementIndices.length;i++) {
           const element=data.elementIndices[i];
@@ -898,6 +899,7 @@ export async function loadModel(
     }
     async function pick(event: MouseEvent) {
       if (disposed) return;
+      if (!pickModelElements && !scanPicking && !scanSelected) return;
       let scanHit: THREE.Intersection | undefined;
       if ((scanPicking || scanSelected) && scan) {
         const rect = renderer.domElement.getBoundingClientRect();
@@ -907,7 +909,7 @@ export async function loadModel(
         raycaster.params.Points!.threshold = Math.max(radius / 500, 0.02);
         scanHit = raycaster.intersectObjects(candidates).find(item => clipping.every(plane => plane.distanceToPoint(item.point) >= 0));
       }
-      let modelHit: { guid: string; point: THREE.Vector3 } | undefined;
+      let modelHit: { guid?: string; point: THREE.Vector3 } | undefined;
       if (display.model && surface?.visible) {
         const rect=renderer.domElement.getBoundingClientRect();
         const raycaster=new THREE.Raycaster();
@@ -921,8 +923,8 @@ export async function loadModel(
           dom: renderer.domElement,
         });
         if (result && !disposed && display.model) {
-          const guid = guids[ids.indexOf(result.localId)];
-          if (guid) modelHit = {guid, point: result.point};
+          const guid = pickModelElements ? guids[ids.indexOf(result.localId)] : undefined;
+          if (guid || !pickModelElements) modelHit = {guid: guid || undefined, point: result.point};
         }
       }
       if (disposed) return;
@@ -943,7 +945,8 @@ export async function loadModel(
           showScanTool();
           emitScan({ type: "deselected" });
         }
-        await selectGuid(modelHit.guid, modelHit.point.clone().add(origin).toArray());
+        if (pickModelElements && modelHit.guid)
+          await selectGuid(modelHit.guid, modelHit.point.clone().add(origin).toArray());
       }
     }
     renderer.domElement.addEventListener("click", pick);

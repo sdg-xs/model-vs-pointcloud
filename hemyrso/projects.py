@@ -167,8 +167,8 @@ class ProjectStore:
         with self.guard:
             self.job['stage'] = message
 
-    def submit(self, stage, work):
-        self.job = dict(status='running', stage=stage, error=None)
+    def submit(self, stage, work, kind=None):
+        self.job = dict(status='running', stage=stage, error=None, **({'kind': kind} if kind else {}))
         self.save()
         token = object()
         self.active_job = token
@@ -348,7 +348,7 @@ class ProjectStore:
                     result = geometry.compare_native(model['vertices'], model['faces'], model['triangle_elements'],
                         scan['points'], accepted['matrix'], progress=self.stage, **settings, **automatic_settings)
                 except MemoryError as error:
-                    raise RuntimeError('Insufficient memory for C2M comparison; narrow the region or explicitly enable voxel sampling') from error
+                    raise RuntimeError('Insufficient memory for C2M comparison; use a smaller scan or free system resources') from error
                 self.stage('Verifying sources before publishing results')
                 verify_sources()
                 with self.guard:
@@ -371,7 +371,7 @@ class ProjectStore:
                         artifact=self.save_arrays('run-' + run_id, result, array_keys), status='ready')
                     self.project['runs'].append(summary)
                     self.project['active_run'] = run_id
-            return self.submit('Starting comparison', work)
+            return self.submit('Starting comparison', work, kind='comparison')
 
     def results(self):
         with self.guard:
