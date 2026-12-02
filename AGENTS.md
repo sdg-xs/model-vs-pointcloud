@@ -3,7 +3,7 @@
 ## Target Architecture Overview
 This project is migrating towards an enterprise architecture utilizing:
 1. **Backend direction:** **Rayfin**, Entra ID authentication and OneLake storage remain the intended hosted application services. Verify available SDKs, service contracts and deployment resources before using them; do not invent generated hook or API names. The first milestone can use a development storage/job adapter.
-2. **Frontend:** A native **React** (Vite + Tailwind) web workspace for browser uploads, project management and findings review, with HEMY styling.
+2. **Frontend:** A native **React** (Vite + Tailwind) web workspace for browser uploads, project management and findings review, with the existing project styling.
 3. **3D BIM / Scan Viewer:** **That Open (`web-ifc` / Fragments) + Three.js** owns IFC conversion, reusable model assets, viewing and IFC identity/property access. Persist Fragments for reopen and derive the full-resolution analysis mesh from the same imported model pipeline.
 4. **Analysis services:** Scan processing and comparison run behind a worker/job interface; the product workflow and verified geometry contracts determine implementation choices, not a required programming language. Existing Python scan/distance code may remain while useful. IfcOpenShell mesh generation is the legacy baseline, not the target IFC conversion pipeline. Compare sampled points against exact triangles, not nearest vertices, and preserve model-version/GUID identity and coordinate provenance.
 

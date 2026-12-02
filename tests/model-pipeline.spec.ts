@@ -41,7 +41,7 @@ const worker = (
     target: "es2022",
   })
 ).outputFiles[0].contents;
-// Third-party converters such as rvt2frag keep That Open's default origin shift; Hemyrso must undo it.
+// Third-party converters such as rvt2frag keep That Open's default origin shift; BIMvsCloud must undo it.
 const shiftedWorker = (
   await build({
     entryPoints: ["web/src/model/import-worker.ts"],
@@ -505,7 +505,7 @@ try {
     check(reread.manifest.sourceSha256 === own.manifest.artifacts.fragments.sha256, "Fragments source identity");
     check(reread.manifest.modelVersionId !== own.manifest.modelVersionId, "Fragments source reused the IFC identity");
     check(reread.manifest.artifacts.mesh.sha256 === own.manifest.artifacts.mesh.sha256,
-      "re-importing Hemyrso's own .frag changed the analysis mesh");
+      "re-importing BIMvsCloud's own .frag changed the analysis mesh");
     const conversion = new Worker("/shifted-import-worker.js", { type: "module" });
     const shifted: Uint8Array = await new Promise((resolve, reject) => {
       conversion.onerror = (e) => reject(Error(e.message));

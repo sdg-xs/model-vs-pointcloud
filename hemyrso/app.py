@@ -290,7 +290,7 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_scan=geometry.loa
                     if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@', '\t', '\r', '\n')):
                         row[key] = "'" + value
                 writer.writerow(row)
-            return Response(output.getvalue(), media_type='text/csv; charset=utf-8', headers={'Content-Disposition': 'attachment; filename="hemyrso-findings.csv"'})
+            return Response(output.getvalue(), media_type='text/csv; charset=utf-8', headers={'Content-Disposition': 'attachment; filename="bimvscloud-findings.csv"'})
 
     @app.get('/{path:path}')
     def static(path: str):

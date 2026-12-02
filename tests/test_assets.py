@@ -614,7 +614,7 @@ def test_run_history_provenance_and_finding_export(tmp_path):
         assert result['converter']['converter']=='That Open'
         assert result['artifactHashes']['decodedScan']==result['scanGeometry']['sha256']
         assert result['scanGeometry']['arrays']['points']['shape']==[2,3]
-        assert result['scanGeometry']['converter']['name']=='hemyrso Gaussian splat PLY decoder'
+        assert result['scanGeometry']['converter']['name']=='BIMvsCloud Gaussian splat PLY decoder'
         assert result['artifactHashes']['mesh']==prepared(project_id)[0]['artifacts']['mesh']['sha256']
         finding=client.post('/api/findings',json=dict(sample_index=0,state='confirmed',notes='check',run_id=result['id'],expected=expected(client)))
         assert finding.status_code==200,finding.text

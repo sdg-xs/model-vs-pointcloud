@@ -1,4 +1,4 @@
-# Hemyrso implementation contracts
+# BIMvsCloud implementation contracts
 
 ## Geometry module
 

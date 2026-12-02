@@ -35,7 +35,7 @@ export const importerSettings = {
   coordinates: "project-metres-z-up",
   geometry: geometrySettings,
 };
-/** Uploaded .frag files were converted elsewhere; only Hemyrso's flattening applies to them. */
+/** Uploaded .frag files were converted elsewhere; only BIMvsCloud's flattening applies to them. */
 export const fragmentsSourceSettings = {
   pipelineVersion: 1,
   source: "uploaded That Open Fragments",

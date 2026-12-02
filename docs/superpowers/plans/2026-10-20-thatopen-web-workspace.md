@@ -14,7 +14,7 @@
 
 ## Global constraints
 
-- HEMY design reference and local Poppins assets remain authoritative.
+- BIMvsCloud design reference and local Poppins assets remain authoritative.
 - That Open owns model conversion; processing language is an implementation choice behind service contracts.
 - Project coordinates are metres, Z up; preserve GUID plus model-version identity.
 - Sources remain unchanged. Version assets by source hash, importer versions/settings and coordinate policy.
@@ -49,7 +49,7 @@ At execution, inspect the diff, preserve the integration fixes/report and user i
 | `web/src/model/import-model.ts`, `conversion.worker.ts` | That Open import, artifact assembly, cancellation and warnings |
 | `web/src/model/runtime.ts`, `analysis-mesh.ts` | Fragments lifecycle, exact placed analysis mesh and selection |
 | `web/src/api/contracts.ts`, `development-client.ts` | Asset/job/finding service boundary |
-| `web/src/app/App.tsx`, `workspace/*`, `styles.css`, `main.tsx` | React workspace and HEMY presentation |
+| `web/src/app/App.tsx`, `workspace/*`, `styles.css`, `main.tsx` | React workspace and BIMvsCloud presentation |
 | `web/index.html`, `web/vite.config.ts`, `web/tsconfig.json` | React entry/build/proxy/TypeScript configuration |
 | `hemyrso/assets.py`, `hemyrso/app.py`, `hemyrso/projects.py` | Development upload/artifact registry and existing job integration |
 | `tests/model-pipeline.spec.ts`, `tests/web-workspace.spec.ts`, `tests/test_assets.py` | Real engine/browser contracts and service artifact validation |
@@ -66,7 +66,7 @@ Keep existing `frontend/` operational until the new workspace passes end-to-end 
 - [x] Inspect `git diff`, `AGENTS.md` and the verification report; identify user-owned changes before the baseline commit.
 - [x] Reconcile AGENTS architecture wording with the user's latest direction: That Open converts IFC, native React is the target, analysis services are language-independent. Preserve Rayfin as the backend direction and preserve unrelated instructions.
 - [x] Reuse the saved REA product capture. For further evidence, use the installed CLI's actual help/schema and explicitly selected Imerso public tour/demo. Authenticated application evidence requires an available authorized target; mark absent access as a gap, not inferred functionality.
-- [x] Write a matrix for upload/project, model/scan navigation, alignment, tolerance/deviation review, finding lifecycle and export. Every row names evidence ID/URL, observed behavior, proposed Hemyrso behavior, acceptance check and unknowns. Do not attribute our distance algorithm to Imerso.
+- [x] Write a matrix for upload/project, model/scan navigation, alignment, tolerance/deviation review, finding lifecycle and export. Every row names evidence ID/URL, observed behavior, proposed BIMvsCloud behavior, acceptance check and unknowns. Do not attribute our distance algorithm to Imerso.
 - [x] Verify the matrix covers the first milestone, commit only the reviewed baseline and research changes, then create the migration branch. Keep source data untracked and unchanged.
 
 **Check:** `git status --short`, `git log -1 --oneline`, `git branch --show-current`; matrix rows distinguish observations from proposals. Stop baseline preparation if an unrelated user change cannot be safely separated.
@@ -121,7 +121,7 @@ Keep existing `frontend/` operational until the new workspace passes end-to-end 
 
 **Produces:** a functioning browser upload â†’ model/scan review â†’ comparison â†’ finding/export/reopen workflow.
 
-- [x] Add failing browser assertions for file uploads without path fields, native canvas rather than iframe, preserved HEMY styles, blocked comparison before confirmation, version/GUID selection linkage, display controls and finding/export persistence.
+- [x] Add failing browser assertions for file uploads without path fields, native canvas rather than iframe, preserved BIMvsCloud styles, blocked comparison before confirmation, version/GUID selection linkage, display controls and finding/export persistence.
 - [x] Run `npm run test:web`; verify expected missing-workspace failures. Define `dev:web`, `build:web`, `typecheck` and `test:web` scripts with the build setup in this task.
 - [x] Implement React/Vite/Tailwind and the workspace components. Use refs/effects for model ownership; generation tokens and abort signals for replacement; one disposal path per mounted runtime. Show upload/conversion/job progress and actionable failures.
 - [x] Add StrictMode remount, rapid project switch, stale selection, worker failure and cancelled-upload cases. Assert resource disposal and that old data cannot populate the current project.

@@ -571,7 +571,7 @@ class AssetStore(ProjectStore):
                             self.project['artifacts']['scan'] = self.save_arrays('scan-' + version, scan, ['points'])
                             self.project['scan_asset']['decodedGeometry'] = dict(
                                 **copy.deepcopy(self.project['derived_artifacts'][self.project['artifacts']['scan']]),
-                                converter=dict(name='hemyrso Gaussian splat PLY decoder', implementation=self.import_scan.__module__+'.'+self.import_scan.__qualname__,
+                                converter=dict(name='BIMvsCloud Gaussian splat PLY decoder', implementation=self.import_scan.__module__+'.'+self.import_scan.__qualname__,
                                     voxel_m=scan.get('voxel_m'), max_points=scan.get('max_points')))
                             self.scan = scan
                             if scan.get('header_offset'):

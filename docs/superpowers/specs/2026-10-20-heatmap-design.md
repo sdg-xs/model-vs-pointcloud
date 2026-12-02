@@ -1,4 +1,4 @@
-# Hemyrso distance heat maps
+# BIMvsCloud distance heat maps
 
 The user requested integration after reviewing the proposed scan-to-BIM gradient and reverse model-surface view. Implement both in the existing native workspace, using Champeon's viewer as a behavioral reference, with an independent implementation. Existing That Open geometry, comparison jobs, GUID identities and immutable finding/run provenance remain authoritative.
 
@@ -16,4 +16,4 @@ The runtime owns disposable surface geometry/materials. Surface patches inherit 
 
 ## Acceptance
 
-Known 0/10/40 mm fixtures, shifted coordinates and exhaustive nearest-point checks prove the reverse computation; subdivision, identity and budget errors are tested. Real browser checks prove gradient/control availability, scan and model modes, colour edits without job/result changes, clipping/isolation/picking, worker errors/retry, replacement cleanup and production CSP. A real workshop saved run is exercised and screenshots inspected. No reference data, statistics or unlicensed source code is copied into Hemyrso.
+Known 0/10/40 mm fixtures, shifted coordinates and exhaustive nearest-point checks prove the reverse computation; subdivision, identity and budget errors are tested. Real browser checks prove gradient/control availability, scan and model modes, colour edits without job/result changes, clipping/isolation/picking, worker errors/retry, replacement cleanup and production CSP. A real workshop saved run is exercised and screenshots inspected. No reference data, statistics or unlicensed source code is copied into BIMvsCloud.

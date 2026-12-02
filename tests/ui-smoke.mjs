@@ -159,7 +159,7 @@ await ifcResponseRegressions();
 // from a real local fixture, independent of whichever project the live app has open.
 const fixture = createServer(async (request,response) => {
   if (request.url.startsWith("/api/export.csv")) {
-    response.writeHead(200,{"Content-Type":"text/csv","Content-Disposition":'attachment; filename="hemyrso-findings.csv"'});
+    response.writeHead(200,{"Content-Type":"text/csv","Content-Disposition":'attachment; filename="bimvscloud-findings.csv"'});
     response.end("id,notes\nfinding-smoke,checked"); return;
   }
   try {
@@ -364,7 +364,7 @@ await page.context().route("**/api/**", async (route) => {
       body: "id,notes\nfinding-smoke,checked",
       headers: {
         "content-type": "text/csv",
-        "content-disposition": 'attachment; filename="hemyrso-findings.csv"',
+        "content-disposition": 'attachment; filename="bimvscloud-findings.csv"',
       },
     });
   else throw Error(`Unexpected API ${request.method()} ${url.pathname}`);
@@ -376,6 +376,8 @@ await page.context().route("**/api/**", async (route) => {
 });
 try {
   await page.goto(fixtureURL);
+  assert.equal(await page.title(), "BIMvsCloud · Scan review");
+  assert.equal(await page.getByRole("link", { name: "BIMvsCloud home" }).count(), 1);
   await page.getByLabel("IFC model path").waitFor({ timeout: 5000 });
   assert.equal(
     await page
@@ -486,7 +488,7 @@ try {
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Download CSV" }).click();
   const downloaded = await download;
-  assert.equal(downloaded.suggestedFilename(), "hemyrso-findings.csv");
+  assert.equal(downloaded.suggestedFilename(), "bimvscloud-findings.csv");
   await page.getByRole("button", { name: /TEST-WALL.*confirmed/ }).click();
   await page.getByLabel("Review state").selectOption("dismissed");
   await page.getByRole("button", { name: "Save finding", exact: true }).click();

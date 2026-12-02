@@ -220,7 +220,7 @@ export function App() {
           <aside className="inspector-column" aria-label="Review workspace">
             <div className="workflow-status">
               <p role="status" aria-label="Project status">{w.status}</p>
-              <p>Measurement engine: {w.state?.measurementEngine?.name ?? "Hemyrso (legacy)"}{w.state?.measurementEngine && !w.state.measurementEngine.available ? " — worker not installed" : ""}</p>
+              <p>Measurement engine: {w.state?.measurementEngine?.name ?? "BIMvsCloud (legacy)"}{w.state?.measurementEngine && !w.state.measurementEngine.available ? " — worker not installed" : ""}</p>
             </div>
             {w.results && heatmap.error && tab !== "Compare" && <div className="heatmap-notice" role="alert">
               Distance map: {heatmap.error} <button onClick={() => setTab("Compare")}>Distance map settings</button>

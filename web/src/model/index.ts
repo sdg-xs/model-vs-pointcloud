@@ -237,7 +237,7 @@ export async function importModel(
     if (fragmentsSource) {
       warnings.push(
         "Fragments source: tessellation, placement precision and converted IFC classes were fixed by the program that " +
-          "produced this file, and IFC entities it did not convert cannot be detected. Import the IFC for Hemyrso's " +
+          "produced this file, and IFC entities it did not convert cannot be detected. Import the IFC for BIMvsCloud's " +
           "full-precision conversion.",
       );
       for (const [type, count] of Object.entries(excluded))

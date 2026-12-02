@@ -85,7 +85,9 @@ def test_import_compare_findings_reopen_and_export(setup):
     finding = client.post('/api/findings', json=dict(sample_index=0, state='confirmed', notes=note)).json()
     assert finding['location'] == [.2, .2, .04]
     assert finding['guid'] == 'wall-id'
-    rows = list(csv.DictReader(io.StringIO(client.get('/api/export.csv').text)))
+    export = client.get('/api/export.csv')
+    assert export.headers['content-disposition'] == 'attachment; filename="bimvscloud-findings.csv"'
+    rows = list(csv.DictReader(io.StringIO(export.text)))
     assert rows[0]['notes'] == "'" + note
     assert float(rows[0]['distance_mm']) == pytest.approx(40, abs=.01)
     assert client.delete('/api/alignment').status_code == 200
