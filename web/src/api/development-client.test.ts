@@ -10,6 +10,9 @@ const originalFetch=globalThis.fetch;
 globalThis.fetch=async(input,init={})=>{
  const url=String(input);requests.push({url,init});
  if(url.endsWith('/api/state')||url.endsWith('/open'))return Response.json(state);
+ if(url.endsWith('/metadata'))return Response.json({id:'run 1',modelVersionId:null,scanVersionId:null,sample_count:3,tolerance_mm:20});
+ if(url.includes('/chunks?'))return Response.json({offset:0,count:3,
+  points:[[1,2,3],[4,5,6],[7,8,9]],distances_mm:[10,20,30],suspect:[false,true,true],element_indices:[0,1,1]});
  if(url.includes('export.csv'))return new Response('csv');
  if(url.endsWith('confirm'))return Response.json(state.project!.alignment);
  return Response.json({kind:'stored',manifest:{},artifacts:{}});
@@ -50,7 +53,12 @@ try {
  assert.equal((fragBody.get('fragments') as File).name,'asbuilt.frag');
  await client.compare({tolerance_mm:20});
  const compare=JSON.parse(String(requests.at(-1)!.init.body));assert.equal(compare.tolerance_mm,20);assert.equal(compare.expected.alignmentRevision,2);
- await client.getResults('run 1');assert.match(requests.at(-1)!.url,/runId=run%201/);
+ const results=await client.getResults('run 1');
+ assert.equal(results.sample_count,3);assert.equal(results.display_count,3);
+ assert.deepEqual(Array.from(results.sample_indices),[0,1,2]);
+ assert.deepEqual(Array.from(results.points),[1,2,3,4,5,6,7,8,9]);
+ assert.equal(requests.some(r=>r.url==='/dev/api/results/run%201/metadata'),true);
+ assert.equal(requests.some(r=>r.url==='/dev/api/results/run%201/chunks?offset=0&limit=100000'),true);
  await client.saveFinding({sample_index:0,state:'confirmed',notes:'Check',run_id:'reviewed-run'});
  const finding=requests.find(r=>r.url.endsWith('/findings'))!;assert.equal(JSON.parse(String(finding.init.body)).expected.projectId,'p');assert.equal(JSON.parse(String(finding.init.body)).run_id,'reviewed-run');
  assert.equal(await (await client.exportFindings(true)).text(),'csv');

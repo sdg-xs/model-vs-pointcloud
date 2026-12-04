@@ -4,7 +4,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -12,6 +14,17 @@ from uuid import uuid4
 import numpy as np
 
 from . import geometry
+
+
+def replace(source, target, attempts=10):
+    """os.replace that tolerates the brief handles Windows antivirus/indexers hold on freshly written files."""
+    for attempt in range(attempts):
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            if os.name != 'nt' or attempt == attempts - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1))
 
 
 def now():
@@ -111,7 +124,7 @@ class ProjectStore:
             json.dump(self.project, output, allow_nan=False, indent=2)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary, target)
+        replace(temporary, target)
 
     def save_arrays(self, name, data, keys):
         reference = name + '.npz'
@@ -121,11 +134,52 @@ class ProjectStore:
             np.savez_compressed(output, **{key: np.asarray(data[key]) for key in keys})
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary, target)
+        replace(temporary, target)
+        return reference
+
+    def save_array_directory(self, name, data, keys):
+        reference = name + '.arrays'
+        target = self.artifact(reference)
+        temporary = self.directory / (reference + '.' + str(uuid4()) + '.tmp')
+        temporary.mkdir()
+        try:
+            inventory = {}
+            for key in keys:
+                filename = key + '.npy'
+                with (temporary / filename).open('wb') as output:
+                    np.save(output, np.asarray(data[key]), allow_pickle=False)
+                    output.flush()
+                    os.fsync(output.fileno())
+                array = np.asarray(data[key])
+                inventory[key] = dict(file=filename, shape=list(array.shape), dtype=str(array.dtype))
+            index = temporary / 'index.json'
+            with index.open('w', encoding='utf-8') as output:
+                json.dump(dict(version=1, arrays=inventory), output, allow_nan=False, separators=(',', ':'))
+                output.flush()
+                os.fsync(output.fileno())
+            replace(temporary, target)
+        except Exception:
+            shutil.rmtree(temporary, ignore_errors=True)
+            raise
         return reference
 
     def read_arrays(self, reference):
-        with np.load(self.artifact(reference), allow_pickle=False) as archive:
+        path = self.artifact(reference)
+        if path.is_dir():
+            index = json.loads((path / 'index.json').read_text(encoding='utf-8'))
+            if index.get('version') != 1 or not isinstance(index.get('arrays'), dict):
+                raise ValueError('Invalid array directory manifest')
+            arrays = {}
+            for key, metadata in index['arrays'].items():
+                filename = metadata.get('file')
+                if filename != key + '.npy':
+                    raise ValueError('Invalid array directory filename')
+                array_path = (path / filename).resolve()
+                if not array_path.is_relative_to(path.resolve()):
+                    raise ValueError('Array file escapes its artifact directory')
+                arrays[key] = np.load(array_path, mmap_mode='r', allow_pickle=False)
+            return arrays
+        with np.load(path, allow_pickle=False) as archive:
             return {key: archive[key] for key in archive.files}
 
     def idle(self):
@@ -158,7 +212,7 @@ class ProjectStore:
                 project = {key: project[key] for key in ('id', 'name', 'status', 'output_dir', 'ifc_path', 'scan_path',
                            'model_summary', 'scan_summary', 'alignment', 'runs', 'active_run', 'findings')}
             return dict(project=project, job=copy.deepcopy(self.job),
-                measurementEngine=dict(name='CCCoreLib C2M', available=c2m.worker_path().is_file(), automaticSampling=True, fullScanC2M=True), defaults=dict(
+                measurementEngine=dict(name='CCCoreLib C2M', **c2m.worker_status(), automaticSampling=True, fullScanC2M=True), defaults=dict(
                 ifc_path=str(self.root / 'test_files/BS17-IFC.ifc'),
                 scan_path=str(self.root / 'test_files/BS17-PLY-aligned.ply'),
                 output_dir=str(self.root / '.hemyrso/bs17')))
@@ -186,7 +240,8 @@ class ProjectStore:
                     if self.project is project and self.active_job is token:
                         if project['status'] == 'importing':
                             project['status'] = 'failed'
-                        self.job = dict(status='failed', stage=self.job['stage'], error=str(error))
+                        self.job = dict(status='failed', stage=self.job['stage'], error=str(error),
+                                        **({'kind': kind} if kind else {}))
                         self.save()
             finally:
                 with self.guard:
@@ -267,7 +322,9 @@ class ProjectStore:
             project['output_dir'] = str(directory)
             self.job = project.get('job', dict(status='idle', stage='Opened', error=None))
             if self.job['status'] == 'running':
-                self.job = dict(status='interrupted', stage=self.job['stage'], error='Processing interrupted; rerun required')
+                self.job = dict(status='interrupted', stage=self.job['stage'],
+                                error='Processing was interrupted because the application service restarted; run it again',
+                                **({'kind': self.job['kind']} if self.job.get('kind') else {}))
                 if project['status'] == 'importing':
                     project['status'] = 'interrupted'
                 self.save()
@@ -349,28 +406,33 @@ class ProjectStore:
                         scan['points'], accepted['matrix'], progress=self.stage, **settings, **automatic_settings)
                 except MemoryError as error:
                     raise RuntimeError('Insufficient memory for C2M comparison; use a smaller scan or free system resources') from error
-                self.stage('Verifying sources before publishing results')
-                verify_sources()
-                with self.guard:
-                    if self.project is not project or self.active_job is not token:
-                        raise ProjectError('Processing project changed; result discarded', 409)
-                    self.ready()
-                    run_id = str(uuid4())
-                    array_keys = ['points', 'distances_mm', 'element_indices', 'suspect',
-                                  'closest_points', 'triangle_indices', 'attribution_ambiguous']
-                    summary = {key: value for key, value in result.items() if key not in array_keys}
-                    summary.update(id=run_id, alignment_revision=accepted['revision'], alignment=accepted,
-                        sources=sources, created_at=now(),
-                        converter=copy.deepcopy(project.get('conversion', {'converter':'legacy-ifcopenshell'})),
-                        modelVersionId=(project.get('model_assets') or {}).get('manifest', {}).get('modelVersionId'),
-                        scanVersionId=(project.get('scan_asset') or {}).get('scanVersionId'),
-                        artifactHashes={**{k:v['sha256'] for k,v in (project.get('model_assets') or {}).get('artifacts',{}).items()},
-                            **({'scan':sources['scan']['sha256'], 'decodedScan':project['scan_asset']['decodedGeometry']['sha256']} if project.get('workspace') else {})},
-                        scanGeometry=copy.deepcopy((project.get('scan_asset') or {}).get('decodedGeometry')),
-                        elements=copy.deepcopy(model['elements']),
-                        artifact=self.save_arrays('run-' + run_id, result, array_keys), status='ready')
-                    self.project['runs'].append(summary)
-                    self.project['active_run'] = run_id
+                cleanup = result.pop('_cleanup', None)
+                try:
+                    self.stage('Verifying sources before publishing results')
+                    verify_sources()
+                    with self.guard:
+                        if self.project is not project or self.active_job is not token:
+                            raise ProjectError('Processing project changed; result discarded', 409)
+                        self.ready()
+                        run_id = str(uuid4())
+                        array_keys = ['points', 'distances_mm', 'element_indices', 'suspect',
+                                      'closest_points', 'triangle_indices', 'attribution_ambiguous']
+                        summary = {key: value for key, value in result.items() if key not in array_keys}
+                        summary.update(id=run_id, alignment_revision=accepted['revision'], alignment=accepted,
+                            sources=sources, created_at=now(),
+                            converter=copy.deepcopy(project.get('conversion', {'converter':'legacy-ifcopenshell'})),
+                            modelVersionId=(project.get('model_assets') or {}).get('manifest', {}).get('modelVersionId'),
+                            scanVersionId=(project.get('scan_asset') or {}).get('scanVersionId'),
+                            artifactHashes={**{k:v['sha256'] for k,v in (project.get('model_assets') or {}).get('artifacts',{}).items()},
+                                **({'scan':sources['scan']['sha256'], 'decodedScan':project['scan_asset']['decodedGeometry']['sha256']} if project.get('workspace') else {})},
+                            scanGeometry=copy.deepcopy((project.get('scan_asset') or {}).get('decodedGeometry')),
+                            elements=copy.deepcopy(model['elements']),
+                            artifact=self.save_arrays('run-' + run_id, result, array_keys), status='ready')
+                        self.project['runs'].append(summary)
+                        self.project['active_run'] = run_id
+                finally:
+                    if cleanup:
+                        cleanup()
             return self.submit('Starting comparison', work, kind='comparison')
 
     def results(self):

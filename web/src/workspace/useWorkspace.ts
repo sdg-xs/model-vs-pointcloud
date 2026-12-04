@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { developmentClient as client, readArtifact } from "../api/development-client";
+import { ApiError, developmentClient as client, readArtifact } from "../api/development-client";
+import { describeError } from "./errors";
 import { importModel, isFragmentsFile } from "../model";
 import type {
   WorkspaceState,
@@ -18,6 +19,12 @@ import type {
 import type { Pair } from "./AlignmentPanel";
 const flattenMatrix = (matrix: number[][]) =>
   Array.from({ length: 16 }, (_, i) => matrix[i % 4][Math.floor(i / 4)]);
+const RECONNECT_BANNER_MS = 15_000;
+const OFFLINE_MESSAGE = "The application service could not be reached";
+const isNetworkError = (e: unknown) => e instanceof ApiError && e.network;
+const isStaleError = (e: unknown) =>
+  (e instanceof ApiError && e.status === 409) ||
+  /refresh state|refresh results|project changed/i.test((e as Error)?.message ?? "");
 export function useWorkspace() {
   const [state, setState] = useState<WorkspaceState | null>(null),
     [projects, setProjects] = useState<WorkspaceSummary[]>([]),
@@ -35,7 +42,14 @@ export function useWorkspace() {
     [scanLoading, setScanLoading] = useState(false),
     [scanTool, setScanToolState] = useState<ScanTool>("Move"),
     [status, setStatus] = useState("Ready"),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [dismissedJobError, setDismissedJobError] = useState(""),
+    [disconnectedAt, setDisconnectedAt] = useState<number | null>(null),
+    [offlineBanner, setOfflineBanner] = useState(false),
+    [scanReload, setScanReload] = useState(0),
+    [resultsReload, setResultsReload] = useState(0);
+  const lastComparison = useRef<number | null | undefined>(undefined);
+  const disconnected = () => setDisconnectedAt(value => value ?? Date.now());
   const selectionRequest = useRef(0);
   const generation = useRef(0),
     mounted = useRef(true),
@@ -99,7 +113,9 @@ export function useWorkspace() {
         }
       })
       .catch((e) => {
-        if (mounted.current) setError(e.message);
+        if (!mounted.current) return;
+        if (isNetworkError(e)) disconnected();
+        else setError(e.message);
       });
     return () => {
       mounted.current = false;
@@ -107,13 +123,39 @@ export function useWorkspace() {
       upload.current?.abort();
     };
   }, []);
+  const reconnect = async () => {
+    try {
+      const [list, next] = await Promise.all([client.listProjects(), client.getState()]);
+      if (!mounted.current) return;
+      setProjects(list);
+      if (!requested.current) requested.current = next.project?.id ?? "";
+      if (!requested.current || next.project?.id === requested.current) apply(next);
+      setDisconnectedAt(null);
+      setOfflineBanner(false);
+      setError(current => (current === OFFLINE_MESSAGE ? "" : current));
+    } catch (e) {
+      if (!mounted.current) return;
+      if (!isNetworkError(e)) setError((e as Error).message);
+      else if (disconnectedAtRef.current !== null && Date.now() - disconnectedAtRef.current >= RECONNECT_BANNER_MS)
+        setOfflineBanner(true);
+    }
+  };
+  const disconnectedAtRef = useRef(disconnectedAt);
+  disconnectedAtRef.current = disconnectedAt;
+  useEffect(() => {
+    if (disconnectedAt === null) return;
+    const timer = setInterval(() => void reconnect(), 2000);
+    return () => clearInterval(timer);
+  }, [disconnectedAt]);
   useEffect(() => {
     if (!state?.job || !["running", "queued"].includes(state.job.status))
       return;
     const token = generation.current;
     const timer = setInterval(() => {
       void refresh(token).catch((e) => {
-        if (token === generation.current) setError(e.message);
+        if (token !== generation.current) return;
+        if (isNetworkError(e)) disconnected();
+        else setError(e.message);
       });
     }, 750);
     return () => clearInterval(timer);
@@ -134,8 +176,11 @@ export function useWorkspace() {
     } catch (e) {
       if (token === generation.current) {
         if ((e as Error).name === "AbortError") setStatus("Upload cancelled");
-        else
+        else {
+          if (isNetworkError(e)) disconnected();
+          else if (isStaleError(e)) await refresh(token).catch(() => null);
           setError((e as Error).message || "Operation failed. Please retry.");
+        }
       }
       return false;
     } finally {
@@ -170,8 +215,10 @@ export function useWorkspace() {
             setStatus("Ready");
           }
         } catch (e) {
-          if (token === generation.current)
+          if (token === generation.current) {
+            if (isNetworkError(e)) disconnected();
             setError((e as Error).message || "Operation failed. Please retry.");
+          }
         } finally {
           if (token === generation.current) setBusy(false);
         }
@@ -247,6 +294,7 @@ export function useWorkspace() {
   };
   const scan = (file: File) =>
     void action("Uploading site scan", async () => {
+      setDismissedJobError("");
       const limit = stateRef.current?.limits?.scanBytes;
       if (limit != null && file.size > limit)
         throw Error("Scan exceeds upload limit");
@@ -346,6 +394,7 @@ export function useWorkspace() {
         worker = undefined;
         if (active && token === generation.current) {
           setScanLoading(false);
+          if (isNetworkError(e)) disconnected();
           setError(`Scan points unavailable. ${e.message}`);
         }
       });
@@ -359,6 +408,7 @@ export function useWorkspace() {
     state?.project?.scan_asset?.scanVersionId,
     state?.project?.scan_asset?.artifact.artifactId,
     state?.project?.status,
+    scanReload,
   ]);
   useEffect(() => {
     if (!runtime) return;
@@ -443,7 +493,9 @@ export function useWorkspace() {
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (!active) return;
+        if (isNetworkError(e)) disconnected();
+        setError(e.message);
       });
     return () => {
       active = false;
@@ -452,11 +504,30 @@ export function useWorkspace() {
     state?.project?.active_run,
     state?.project?.alignment.confirmed,
     runtime,
+    resultsReload,
   ]);
   const serverBusy = ["running", "queued"].includes(state?.job.status ?? "");
   const comparisonProgress = serverBusy && state?.job.kind === "comparison"
     ? state.job.stage
     : busy && status === "Starting comparison" ? status : null;
+  const compare = (voxelMm: number | null = null) => {
+    lastComparison.current = voxelMm;
+    setDismissedJobError("");
+    void action("Starting comparison", () =>
+      client.compare({
+        tolerance_mm: 20,
+        sampling_mode: "automatic",
+        bounds: null,
+        ...(voxelMm === null ? {} : {voxel_mm: voxelMm}),
+      }),
+    );
+  };
+  const job = state?.job;
+  const jobErrorKey = job?.error ? [state?.project?.id, job.status, job.stage, job.error].join("|") : "";
+  const jobError = jobErrorKey && jobErrorKey !== dismissedJobError ? job!.error! : "";
+  const shownError = error || (offlineBanner ? OFFLINE_MESSAGE : "") || jobError;
+  const errorInfo = shownError ? describeError(shownError, error || offlineBanner ? null : job,
+    {engineAvailable: state?.measurementEngine?.available}) : null;
   return {
     state,
     projects,
@@ -504,10 +575,37 @@ export function useWorkspace() {
     uploading:
       busy &&
       /^(Converting IFC|Reading Fragments|Uploading site scan|Saving model assets)/.test(status),
-    status: comparisonProgress ? "Comparing" : serverBusy ? `${state?.job.stage} | ` : status,
+    status: disconnectedAt !== null ? "Reconnecting to the application service..." :
+      comparisonProgress ? "Comparing" : serverBusy ? `${state?.job.stage} | ` : status,
     comparisonProgress,
-    error: error || state?.job.error || "",
+    error: shownError,
+    errorInfo,
     setError,
+    dismissError: () => {
+      setError("");
+      if (offlineBanner) {
+        setOfflineBanner(false);
+        setDisconnectedAt(value => (value === null ? null : Date.now()));
+      }
+      if (jobErrorKey) setDismissedJobError(jobErrorKey);
+    },
+    reconnect: () => void reconnect(),
+    reloadScan: () => {
+      setError("");
+      setScanReload(value => value + 1);
+    },
+    reloadResults: () => {
+      setError("");
+      loadedRun.current = "";
+      setResultsReload(value => value + 1);
+    },
+    /** Reruns the last comparison from this session; returns false when the settings are unknown. */
+    retryComparison: () => {
+      if (lastComparison.current === undefined) return false;
+      if (jobErrorKey) setDismissedJobError(jobErrorKey);
+      compare(lastComparison.current);
+      return true;
+    },
     open,
     create,
     remove,
@@ -539,14 +637,7 @@ export function useWorkspace() {
       void action("Unlocking scan placement", () =>
         client.unlockAlignment(state!.project!.alignment.revision),
       ),
-    compare: () =>
-      void action("Starting comparison", () =>
-        client.compare({
-          tolerance_mm: 20,
-          sampling_mode: "automatic",
-          bounds: null,
-        }),
-      ),
+    compare,
     save: (finding: Finding) =>
       void action("Saving review", () => client.saveFinding(finding)),
     exportCSV: (includeAll = false) =>

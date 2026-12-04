@@ -174,12 +174,13 @@ def test_interrupted_reopen(setup):
     from pathlib import Path
     path = Path(args['output_dir']) / 'manifest.json'
     manifest = json.loads(path.read_text())
-    manifest['job'] = dict(status='running', stage='Decoding', error=None)
+    manifest['job'] = dict(status='running', stage='Decoding', error=None, kind='comparison')
     manifest['status'] = 'importing'
     path.write_text(json.dumps(manifest))
     response = client.post('/api/project/open', json={'output_dir': args['output_dir']})
     assert response.status_code == 200
     assert response.json()['job']['status'] == 'interrupted'
+    assert response.json()['job']['kind'] == 'comparison'
     assert client.get('/api/geometry').status_code == 409
 
 
@@ -315,3 +316,22 @@ def test_ifc_source_is_active_validated_and_local(setup):
     os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     assert client.get('/api/ifc').status_code == 409
     assert client.get('/api/geometry').status_code == 409
+
+
+@pytest.mark.skipif(__import__('os').name != 'nt', reason='Windows sharing violations only')
+def test_atomic_replace_retries_transient_windows_sharing_violation(tmp_path, monkeypatch):
+    import os
+    from hemyrso import projects
+    source, target = tmp_path / 'manifest.tmp', tmp_path / 'manifest.json'
+    source.write_text('new'); target.write_text('old')
+    real, calls = os.replace, []
+    def busy(a, b):
+        calls.append(a)
+        if len(calls) < 3: raise PermissionError(5, 'Access is denied')
+        return real(a, b)
+    monkeypatch.setattr(projects.os, 'replace', busy)
+    projects.replace(source, target)
+    assert target.read_text() == 'new' and len(calls) == 3
+    calls.clear(); source.write_text('again')
+    with pytest.raises(PermissionError):
+        projects.replace(source, target, attempts=2)

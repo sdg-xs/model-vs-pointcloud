@@ -4,12 +4,7 @@ import type { ModelRuntime } from '../model/contracts';
 import { heatColours } from '../heatmap/colours';
 import { computeSupport } from '../heatmap/compute-support';
 import type { SurfaceSupport } from '../heatmap/surface-support';
-function flattenPoints(points:number[][]) {
-  const positions=new Float64Array(points.length*3);
-  for(let i=0;i<points.length;i++) positions.set(points[i],i*3);
-  return positions;
-}
-function suspectColours(suspect:boolean[]) {
+function suspectColours(suspect:Uint8Array) {
   const colours=new Float32Array(suspect.length*3);
   for(let i=0;i<suspect.length;i++) {
     colours[i*3]=suspect[i]?1:.1;
@@ -24,7 +19,7 @@ export function useHeatmap(runtime:ModelRuntime|null,results:Results|null) {
   const [retry,setRetry]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [support,setSupport]=useState<{runtime:ModelRuntime;results:Results;spacing:number;data:SurfaceSupport}|null>(null);
   const cached=useRef(support);
-  const resultPositions=useMemo(()=>results?flattenPoints(results.points):null,[results]);
+  const resultPositions=useMemo(()=>results?.points??null,[results]);
   const key=results?.id;
   useEffect(()=>{setError('');},[key]);
   const range=useMemo(()=>{

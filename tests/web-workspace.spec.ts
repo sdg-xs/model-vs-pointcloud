@@ -276,16 +276,18 @@ const server = createServer(async (req, res) => {
       assert.equal(settings.sampling_mode, "automatic");
       assert.equal(settings.bounds, null, "workspace comparison must include the whole scan");
       assert.equal("max_points" in settings, false);
-      assert.equal("voxel_mm" in settings, false, "full-point comparison must not silently enable voxel sampling");
+      const voxel = settings.voxel_mm !== undefined;
+      if (voxel) assert.equal(settings.voxel_mm, 15, "explicit voxel mode must submit its selected resolution");
+      else assert.equal("voxel_mm" in settings, false, "full-point comparison must not silently enable voxel sampling");
       assert.equal(active.alignment.confirmed, true);
       comparisons++;
       results = {
-        id: "run1",
+        id: `run${comparisons}`,
         modelVersionId: active.model_assets.manifest.modelVersionId,
         scanVersionId: "s1",
         sample_count: 3,
         tolerance_mm: 20,
-        sampling: {mode: "full", source: "original-ply", region_count: 3,
+        sampling: {mode: voxel ? "voxel" : "full", source: "original-ply", region_count: 3,
           capacity: 100003, capacity_limited: false, limiting_resource: "memory"},
         points: [
           [1000010, 2000006, 33],
@@ -296,13 +298,26 @@ const server = createServer(async (req, res) => {
         element_indices: [0, 0, 0],
         suspect: [false, false, true],
       };
-      active.active_run = "run1";
+      active.active_run = results.id;
       active.runs = [results];
       Object.assign(job, {status: "running", stage: "Measuring triangle distances", kind: "comparison"});
-      setTimeout(() => { job.status = "ready"; job.stage = "Ready"; delete job.kind; }, 12000);
+      setTimeout(() => { job.status = "ready"; job.stage = "Ready"; delete job.kind; }, voxel ? 1000 : 12000);
       return json({ job });
     }
-    if (path === "/api/results") return json(results);
+    if (path.endsWith("/metadata")) {
+      const { points, distances_mm, suspect, element_indices, ...metadata } = results;
+      return json(metadata);
+    }
+    if (path.endsWith("/chunks")) {
+      const offset = Number(url.searchParams.get("offset") ?? 0);
+      const limit = Number(url.searchParams.get("limit") ?? 100000);
+      const end = Math.min(offset + limit, results.sample_count);
+      return json({offset, count:end-offset,
+        points:results.points.slice(offset,end),
+        distances_mm:results.distances_mm.slice(offset,end),
+        suspect:results.suspect.slice(offset,end),
+        element_indices:results.element_indices.slice(offset,end)});
+    }
     if (path.startsWith("/api/findings")) {
       const b = JSON.parse((await body(req)).toString());
       const existing = active.findings.find(
@@ -316,7 +331,7 @@ const server = createServer(async (req, res) => {
         ...b,
         id: existing?.id ?? "f1",
         sample_index: existing?.sample_index ?? b.sample_index,
-        run_id: "run1",
+        run_id: results.id,
       };
       active.findings = [f];
       return json(f);
@@ -580,6 +595,38 @@ try {
   assert.equal(await pointsButton.getAttribute("aria-pressed"), "true");
   assert.equal(await splatsButton.getAttribute("aria-pressed"), "false");
   await page.waitForFunction(() => (window as any).__pointDraws.includes(100_003));
+  assert.match(await page.locator(".viewer-footer").innerText(), /Left drag look \| Right drag pan \| Middle drag orbit/);
+  assert.match(await page.locator(".viewer-footer").innerText(), /Q\/E up\/down/);
+  const viewportCanvas = page.locator(".viewport canvas");
+  await viewportCanvas.focus();
+  const beforeNavigation = await viewportCanvas.screenshot();
+  await page.keyboard.down("w");
+  await page.waitForTimeout(150);
+  await page.keyboard.up("w");
+  const afterForward = await viewportCanvas.screenshot();
+  assert.notDeepEqual(afterForward, beforeNavigation, "W should move the focused 3D camera");
+  await page.keyboard.down("e");
+  await page.waitForTimeout(150);
+  await page.keyboard.up("e");
+  const afterVertical = await viewportCanvas.screenshot();
+  assert.notDeepEqual(afterVertical, afterForward, "E should move the camera vertically");
+  const canvasBounds = await viewportCanvas.boundingBox();
+  assert.ok(canvasBounds);
+  for (const [button, message] of [
+    ["left", "left-drag looking"],
+    ["right", "right-drag panning"],
+    ["middle", "middle-drag orbiting"],
+  ] as const) {
+    const beforeDrag = await viewportCanvas.screenshot();
+    const x = canvasBounds.x + canvasBounds.width / 2;
+    const y = canvasBounds.y + canvasBounds.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down({button});
+    await page.mouse.move(x + 45, y + 30, {steps: 6});
+    await page.mouse.up({button});
+    await page.waitForTimeout(100);
+    assert.notDeepEqual(await viewportCanvas.screenshot(), beforeDrag, `${message} should update the view`);
+  }
   await splatsButton.click();
   assert.equal(await splatsButton.getAttribute("aria-pressed"), "true");
   await pointsButton.click();
@@ -668,6 +715,8 @@ try {
   assert.equal(await page.getByText("Measurement details").count(), 0);
   assert.equal(await page.getByLabel("Limit measurement region").count(), 0);
   assert.equal(await page.getByLabel("Comparison tolerance (mm)").count(), 0);
+  const samplingMode = page.getByLabel("Scan sampling");
+  assert.equal(await samplingMode.inputValue(), "full", "full resolution must remain the default");
   await page.getByRole("button", { name: "Run comparison" }).click();
   const progress = page.getByRole("status", {name: "Comparison progress"});
   await progress.filter({hasText: "Measuring triangle distances"}).waitFor();
@@ -682,6 +731,13 @@ try {
   assert.equal(await progress.count(), 0);
   await page.getByText(/Last comparison: 3 measured from 3 valid points/).waitFor();
   await page.getByText(/All eligible points were included/).waitFor();
+  await samplingMode.selectOption("voxel");
+  assert.equal(await page.getByLabel("Comparison voxel size (mm)").inputValue(), "15");
+  await page.getByRole("button", {name: "Run comparison"}).click();
+  await progress.filter({hasText: "Measuring triangle distances"}).waitFor();
+  await projectStatus.filter({hasText: /^Ready$/}).waitFor();
+  assert.equal(comparisons, 2, "explicit voxel sampling must submit a separate comparison");
+  await page.getByText(/All occupied voxels at the selected size were included/).waitFor();
   results.tolerance_mm = 1000;
   await page.reload();
   await page.locator(".viewport[data-ready=true] canvas").waitFor({timeout: 120000});
@@ -691,7 +747,7 @@ try {
   assert.equal(await page.getByLabel("Maximum colour range (mm)").inputValue(), "80");
   assert.deepEqual(await page.locator(".distance-scale-labels span").allTextContents(), ["0", "20 mm", "40 mm", "≥ 80 mm"]);
   await page.getByRole("button", { name: "Review", exact: true }).click();
-  assert.equal(comparisons, 1);
+  assert.equal(comparisons, 2);
   const before = active.active_run;
   const measured=JSON.stringify(results);
   active.findings.push({id: "f1", run_id: before, sample_index: 2, state: "confirmed", notes: "Existing review"});

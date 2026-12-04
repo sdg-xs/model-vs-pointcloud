@@ -95,6 +95,14 @@ export default defineConfig({
             )
           ) request.headers.origin = "http://127.0.0.1:8765";
         },
+        configure(proxy) {
+          // Registered before Vite's generic 500 handler so the browser can tell an outage from a server error.
+          proxy.on("error", (_error, _request, response) => {
+            if (!("writeHead" in response) || response.headersSent || response.writableEnded) return;
+            response.writeHead(503, {"Content-Type": "application/json", "X-Service-Unreachable": "1"});
+            response.end(JSON.stringify({detail: "The application service could not be reached"}));
+          });
+        },
       },
     },
   },

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync, watch } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,8 +55,13 @@ async function prepareWorker() {
     if (!existsSync(resolve(root, configured))) throw new Error(`Configured C2M worker does not exist: ${configured}`);
     return;
   }
-  if (existsSync(join(nativeBuild, "hemyrso-cc-distance.exe")) &&
-      existsSync(join(nativeBuild, "CCCoreLib.dll"))) return;
+  const executable = join(nativeBuild, "hemyrso-cc-distance.exe");
+  const library = join(nativeBuild, "CCCoreLib.dll");
+  const sources = [join(root, "native", "cc-distance", "CMakeLists.txt"),
+    join(root, "native", "cc-distance", "main.cpp")];
+  if (existsSync(executable) && existsSync(library) &&
+      sources.every(source => statSync(source).mtimeMs <= statSync(executable).mtimeMs))
+    return;
 
   const vswhere = join(process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
     "Microsoft Visual Studio", "Installer", "vswhere.exe");
@@ -91,6 +96,36 @@ async function prepareWorker() {
     throw new Error("The C2M build completed without the worker executable and library.");
 }
 
+// Rebuilds the native worker when its sources change; each comparison starts a fresh worker process.
+function watchWorker() {
+  if (process.env.HEMYRSO_C2M_WORKER) return null;
+  let timer, building = false, pending = false;
+  const rebuild = async () => {
+    if (building) { pending = true; return; }
+    building = true;
+    try {
+      await prepareWorker();
+    } catch (error) {
+      console.error(`C2M worker rebuild failed: ${error.message}`);
+    } finally {
+      building = false;
+      if (pending) { pending = false; void rebuild(); }
+    }
+  };
+  return watch(join(root, "native", "cc-distance"), (_event, file) => {
+    if (file !== "main.cpp" && file !== "CMakeLists.txt") return;
+    clearTimeout(timer);
+    timer = setTimeout(rebuild, 300);
+  });
+}
+
+function killTree(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  // The venv python.exe launches the real interpreter as a child, so stop the whole tree.
+  const result = spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  if (result.status !== 0) child.kill();
+}
+
 async function waitForApi(child) {
   for (let attempt = 0; attempt < 200; attempt++) {
     if (child.exitCode !== null || child.signalCode !== null) throw new Error("The local API stopped before becoming ready.");
@@ -113,24 +148,62 @@ async function main() {
   await preparePython();
   await prepareWorker();
 
-  const api = spawn(python, ["-m", "uvicorn", "hemyrso.app:app", "--host", "127.0.0.1", "--port", "8765"],
+  const startApi = () => spawn(python, ["-m", "uvicorn", "hemyrso.app:app", "--host", "127.0.0.1", "--port", "8765"],
     { cwd: root, stdio: "inherit" });
+  let api = startApi();
+  let apiReady = false;
+  let restarting = Promise.resolve();
   let vite;
   let stopping = false;
+  let backendWatcher;
+  const workerWatcher = watchWorker();
   const stop = () => {
     if (stopping) return;
     stopping = true;
+    workerWatcher?.close();
+    backendWatcher?.close();
     if (vite && vite.exitCode === null && vite.signalCode === null) vite.kill();
-    if (api.exitCode === null && api.signalCode === null) api.kill();
+    killTree(api);
   };
-  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { stop(); process.exitCode = 0; });
-  api.once("error", error => { console.error(`API failed: ${error.message}`); process.exitCode = 1; stop(); });
-  api.once("exit", (code, signal) => {
-    if (!stopping) { console.error(`API stopped unexpectedly (${signal || code}).`); process.exitCode = 1; stop(); }
+  const watchApi = child => {
+    child.once("error", error => { console.error(`API failed: ${error.message}`); if (!apiReady) { process.exitCode = 1; stop(); } });
+    child.once("exit", (code, signal) => {
+      if (stopping || child !== api || child.restarting) return;
+      if (!apiReady) { console.error(`API stopped unexpectedly (${signal || code}).`); process.exitCode = 1; stop(); }
+      else console.error(`API stopped (${signal || code}). Save a backend file to restart it.`);
+    });
+  };
+  // Restarts only the API process tree when backend Python sources change, so a browser refresh reaches current code.
+  const restartApi = () => restarting = restarting.then(async () => {
+    if (stopping) return;
+    console.log("Backend source changed. Restarting the API...");
+    api.restarting = true;
+    killTree(api);
+    for (let attempt = 0; attempt < 50; attempt++) {
+      try { await requireFreePort(8765); break; } catch { await new Promise(r => setTimeout(r, 100)); }
+    }
+    if (stopping) return;
+    api = startApi();
+    watchApi(api);
+    try {
+      await waitForApi(api);
+      console.log("API restarted.");
+    } catch (error) {
+      console.error(`API restart failed: ${error.message} Save a backend file to retry.`);
+    }
   });
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => { stop(); process.exitCode = 0; });
+  watchApi(api);
   try {
     await waitForApi(api);
+    apiReady = true;
     if (stopping) return;
+    let timer;
+    backendWatcher = watch(join(root, "hemyrso"), { recursive: true }, (_event, file) => {
+      if (!file || !file.endsWith(".py") || file.includes("__pycache__")) return;
+      clearTimeout(timer);
+      timer = setTimeout(restartApi, 300);
+    });
     vite = spawn(process.execPath, [join(root, "node_modules", "vite", "bin", "vite.js"), "--config", "vite.config.ts"],
       { cwd: root, stdio: "inherit" });
     vite.once("error", error => { console.error(`Vite failed: ${error.message}`); process.exitCode = 1; stop(); });

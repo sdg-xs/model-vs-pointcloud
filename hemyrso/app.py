@@ -260,6 +260,14 @@ def create_app(root=None, import_ifc=geometry.load_ifc, import_scan=geometry.loa
     def results(runId: str | None = None):
         return store.results(runId) if runId is not None else store.results()
 
+    @app.get('/api/results/{run_id}/metadata')
+    def result_metadata(run_id: str):
+        return store.result_metadata(run_id)
+
+    @app.get('/api/results/{run_id}/chunks')
+    def result_chunk(run_id: str, offset: int = 0, limit: int = 100000):
+        return store.result_chunk(run_id, offset, limit)
+
     @app.post('/api/findings')
     def finding(body: Finding):
         with store.guard:

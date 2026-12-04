@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node frontend/dev.mjs",
+    "start": "powershell -NoProfile -ExecutionPolicy Bypass -File start.ps1",
     "build": "node frontend/build.mjs",
     "test:ui": "node tests/ui-smoke.mjs",
     "test:ifc": "node tests/ifc-data-smoke.mjs",
@@ -13,7 +14,7 @@
     "dev:web": "vite --config vite.config.ts",
     "build:web": "vite build --config vite.config.ts",
     "typecheck": "tsc -p web/tsconfig.json",
-    "test:web": "tsx tests/scan-points.spec.ts && tsx tests/dev-proxy.spec.ts && tsx tests/web-workspace.spec.ts"
+    "test:web": "tsx tests/errors.spec.ts && tsx tests/scan-points.spec.ts && tsx tests/dev-proxy.spec.ts && tsx tests/web-workspace.spec.ts"
   },
   "dependencies": {
     "@sparkjsdev/spark": "2.4.0",

@@ -375,6 +375,7 @@ export async function loadModel(
     section?: ReturnType<typeof createSectionBox>;
     scanTransform?: ReturnType<typeof createScanTransform>;
     removePick?: () => void;
+    removeNavigation?: () => void;
   } = {};
   const dispose = async () => {
     if (disposed) return;
@@ -382,6 +383,7 @@ export async function loadModel(
     cancelAnimationFrame(frame);
     owned.observer?.disconnect();
     owned.removePick?.();
+    owned.removeNavigation?.();
     owned.controls?.dispose();
     owned.section?.dispose();
     owned.scanTransform?.dispose();
@@ -415,10 +417,120 @@ export async function loadModel(
     const renderer = owned.renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.localClippingEnabled = true;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.domElement.tabIndex = 0;
+    renderer.domElement.setAttribute("aria-label", "3D model viewport. Left-drag to look around, right-drag to pan, middle-drag to orbit. Click here, then use W A S D Q E to move.");
+    renderer.domElement.title = "Left-drag to look around from the camera, right-drag to pan, middle-drag to orbit. Use W A S D to move, Q and E to move vertically, and Shift for faster movement.";
     host.append(renderer.domElement);
     const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1e9);
     camera.up.set(0, 0, 1);
     const controls = owned.controls = new CameraControls(camera, renderer.domElement);
+    controls.mouseButtons.left = CameraControls.ACTION.NONE;
+    controls.mouseButtons.middle = CameraControls.ACTION.ROTATE;
+    controls.mouseButtons.right = CameraControls.ACTION.TRUCK;
+    const navigationKeys = new Set<string>();
+    const movementKeys = new Set(["w", "a", "s", "d", "q", "e"]);
+    const canvas = renderer.domElement;
+    let lookPointer: number | null = null, dragPointer: number | null = null;
+    let lookX = 0, lookY = 0, dragStartX = 0, dragStartY = 0, pointerDragged = false;
+    let suppressLookClick = false;
+    const sensitivity = 0.003;
+    const onNavigationKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (!movementKeys.has(key) && key !== "shift") return;
+      navigationKeys.add(key);
+      if (movementKeys.has(key)) event.preventDefault();
+    };
+    const onNavigationKeyUp = (event: KeyboardEvent) => navigationKeys.delete(event.key.toLowerCase());
+    const clearNavigation = () => {
+      navigationKeys.clear();
+      suppressLookClick = false;
+      const pointer = lookPointer;
+      lookPointer = null;
+      dragPointer = null;
+      pointerDragged = false;
+      if (pointer !== null && canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+    };
+    const focusViewport = () => canvas.focus({ preventScroll: true });
+    const onLookPointerDown = (event: PointerEvent) => {
+      focusViewport();
+      if (dragPointer !== null) return;
+      dragPointer = event.pointerId;
+      dragStartX = event.clientX;
+      dragStartY = event.clientY;
+      pointerDragged = false;
+      suppressLookClick = false;
+      if (event.button !== 0 || !event.isPrimary || lookPointer !== null) return;
+      lookPointer = event.pointerId;
+      lookX = event.clientX;
+      lookY = event.clientY;
+      canvas.setPointerCapture(event.pointerId);
+    };
+    const onLookPointerMove = (event: PointerEvent) => {
+      if (dragPointer === event.pointerId &&
+          Math.abs(event.clientX - dragStartX) + Math.abs(event.clientY - dragStartY) > 3)
+        pointerDragged = true;
+      if (lookPointer !== event.pointerId) return;
+      const dx = event.clientX - lookX;
+      const dy = event.clientY - lookY;
+      lookX = event.clientX;
+      lookY = event.clientY;
+      const position = camera.position;
+      const target = controls.getTarget(new THREE.Vector3());
+      const direction = target.sub(position);
+      const distance = direction.length();
+      if (!distance) return;
+      direction.multiplyScalar(1 / distance);
+      const up = camera.up.clone().normalize();
+      direction.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(up, -dx * sensitivity));
+      const right = direction.clone().cross(up).normalize();
+      const polar = Math.acos(THREE.MathUtils.clamp(direction.dot(up), -1, 1));
+      const nextPolar = THREE.MathUtils.clamp(polar + dy * sensitivity, 0.01, Math.PI - 0.01);
+      direction.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(right, polar - nextPolar));
+      const nextTarget = position.clone().addScaledVector(direction, distance);
+      void controls.setTarget(nextTarget.x, nextTarget.y, nextTarget.z, false);
+      event.preventDefault();
+    };
+    const onLookPointerEnd = (event: PointerEvent) => {
+      if (dragPointer === event.pointerId) {
+        suppressLookClick = event.type === "pointerup" && pointerDragged;
+        dragPointer = null;
+        pointerDragged = false;
+      }
+      if (lookPointer === event.pointerId) {
+        lookPointer = null;
+        if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      }
+    };
+    const onLookClick = (event: MouseEvent) => {
+      if (!suppressLookClick) return;
+      suppressLookClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    };
+    canvas.addEventListener("pointerdown", onLookPointerDown);
+    document.addEventListener("pointermove", onLookPointerMove);
+    document.addEventListener("pointerup", onLookPointerEnd);
+    document.addEventListener("pointercancel", onLookPointerEnd);
+    canvas.addEventListener("lostpointercapture", onLookPointerEnd);
+    canvas.addEventListener("click", onLookClick);
+    canvas.addEventListener("keydown", onNavigationKeyDown);
+    canvas.addEventListener("keyup", onNavigationKeyUp);
+    canvas.addEventListener("blur", clearNavigation);
+    window.addEventListener("blur", clearNavigation);
+    owned.removeNavigation = () => {
+      canvas.removeEventListener("pointerdown", onLookPointerDown);
+      document.removeEventListener("pointermove", onLookPointerMove);
+      document.removeEventListener("pointerup", onLookPointerEnd);
+      document.removeEventListener("pointercancel", onLookPointerEnd);
+      canvas.removeEventListener("lostpointercapture", onLookPointerEnd);
+      canvas.removeEventListener("click", onLookClick);
+      canvas.removeEventListener("keydown", onNavigationKeyDown);
+      canvas.removeEventListener("keyup", onNavigationKeyUp);
+      canvas.removeEventListener("blur", clearNavigation);
+      window.removeEventListener("blur", clearNavigation);
+      navigationKeys.clear();
+    };
     const clock = new THREE.Clock();
     const clipping: THREE.Plane[] = [];
     renderer.clippingPlanes = clipping;
@@ -503,7 +615,20 @@ export async function loadModel(
     }
     const tick = () => {
       if (disposed) return;
-      controls.update(clock.getDelta());
+      const delta = clock.getDelta();
+      const forward = Number(navigationKeys.has("w")) - Number(navigationKeys.has("s"));
+      const side = Number(navigationKeys.has("d")) - Number(navigationKeys.has("a"));
+      const vertical = Number(navigationKeys.has("e")) - Number(navigationKeys.has("q"));
+      if (forward || side || vertical) {
+        const target = controls.getTarget(new THREE.Vector3());
+        const baseSpeed = Math.max(camera.position.distanceTo(target) * 0.15, radius * 0.002, 0.02);
+        const distance = baseSpeed * Math.min(delta, 0.05) *
+          (navigationKeys.has("shift") ? 3 : 1) / Math.hypot(forward, side, vertical);
+        if (forward) void controls.forward(forward * distance, false);
+        if (side) void controls.truck(side * distance, 0, false);
+        if (vertical) void controls.elevate(vertical * distance, false);
+      }
+      controls.update(delta);
       section.sizeGrips();
       void core.update();
       renderer.render(scene, camera);

@@ -18,10 +18,11 @@ export function FindingsPanel({
   const [includeAll, setIncludeAll] = useState(false);
   const [index, setIndex] = useState(0),
     [notes, setNotes] = useState("");
+  const sampleIndex = results?.sample_indices[index] ?? index;
   const existing = findings.find(
-    (f) => f.sample_index === index && (!f.run_id || f.run_id === results?.id),
+    (f) => f.sample_index === sampleIndex && (!f.run_id || f.run_id === results?.id),
   );
-  const distances = results?.distances_mm ?? [];
+  const distances = Array.from(results?.distances_mm ?? []);
   const stats = distances.length ? distances.reduce((s, value) => ({
     min: Math.min(s.min, value), max: Math.max(s.max, value), sum: s.sum + value,
   }), {min: Infinity, max: -Infinity, sum: 0}) : null;
@@ -61,10 +62,10 @@ export function FindingsPanel({
         <>
           <div className="run-summary">
             <strong>
-              {results.suspect.filter(Boolean).length} outside tolerance
+              {Array.from(results.suspect).filter(Boolean).length} displayed outside tolerance
             </strong>
             <span>
-              {results.sample_count.toLocaleString()} sampled points |{" "}
+              {results.display_count.toLocaleString()} displayed of {results.sample_count.toLocaleString()} measured points |{" "}
               {results.tolerance_mm} mm tolerance
             </span>
             <small>Run {results.id}</small>
@@ -80,10 +81,10 @@ export function FindingsPanel({
               onChange={(e) => {
                 const i = +e.target.value;
                 setIndex(i);
-                onSelect(i);
+                onSelect(results.sample_indices[i]);
               }}
             >
-              {results.points.map((_, i) => (
+              {Array.from({ length: results.display_count }, (_, i) => (
                 <option key={i} value={i}>
                   #{i + 1} | {results.distances_mm[i].toFixed(1)} mm{" "}
                   {results.suspect[i] ? " |  Suspect" : ""}
@@ -96,7 +97,7 @@ export function FindingsPanel({
             <span>Distance to exact model surface</span>
             <small>
               Project position:{" "}
-              {results.points[index]?.map((n) => n.toFixed(3)).join(", ")} m
+              {Array.from(results.points.slice(index * 3, index * 3 + 3), n => n.toFixed(3)).join(", ")} m
             </small>
             {results.attribution_ambiguous?.[index]
               ? <small>Closest point is on a triangle boundary; element attribution is unresolved.</small>
@@ -120,7 +121,7 @@ export function FindingsPanel({
                 onSave({
                   ...existing,
                   run_id: results.id,
-                  sample_index: index,
+                  sample_index: sampleIndex,
                   state: "confirmed",
                   notes,
                 })

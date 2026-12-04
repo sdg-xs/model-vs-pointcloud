@@ -6,6 +6,7 @@ import { SectionControls } from "./SectionControls";
 import { ViewerToolbar, type DisplayPreset } from "./ViewerToolbar";
 import { ScanPlacementPanel } from "./ScanPlacementPanel";
 import { ComparisonPanel } from "./ComparisonPanel";
+import { ErrorBanner } from "./ErrorBanner";
 import { DistanceScale } from './HeatmapPanel';
 import { useHeatmap } from './useHeatmap';
 import type { UploadKind } from "../api/contracts";
@@ -16,7 +17,8 @@ export function App() {
   const [preset, setPreset] = useState<DisplayPreset>("Overlay"),
     [overrides, setOverrides] = useState<Record<string, boolean>>({}),
     [category, setCategory] = useState(false),
-    [tab, setTab] = useState("Review");
+    [tab, setTab] = useState("Review"),
+    [voxelRequest, setVoxelRequest] = useState(0);
   const [pendingScanId, setPendingScanId] = useState<string | null>(null);
   const [splat, setSplat] = useState<{ count?: number; loading?: boolean } | null>(null),
     [splatVisible, setSplatVisible] = useState(true);
@@ -130,12 +132,6 @@ export function App() {
   }, [w.runtime, w.scanSelected, w.scanTool, p?.alignment.confirmed, scanVisible]);
   return (
     <>
-        {w.error && (
-          <div role="alert" className="error-banner">
-            {w.error}
-            <button onClick={() => w.setError("")}>Dismiss</button>
-          </div>
-        )}
         <main>
           <aside className="project-column">
             <h1 className="sr-only">{p?.name || "Model & site review"}</h1>
@@ -220,19 +216,13 @@ export function App() {
             </div>
             <footer className="viewer-footer">
               <span>PROJECT METRES | Z UP</span>
-              <span>Drag to orbit | Scroll to zoom</span>
+              <span>Left drag look | Right drag pan | Middle drag orbit | Scroll zoom | W/S forward | A/D strafe | Q/E up/down | Shift faster</span>
             </footer>
           </section>
           <aside className="inspector-column" aria-label="Review workspace">
             <div className="workflow-status">
               <p role="status" aria-label="Project status">{w.status}</p>
             </div>
-            {w.results && heatmap.error && <div className="heatmap-notice" role="alert">
-              Distance map: {heatmap.error} <button onClick={heatmap.retry}>Retry distance map</button>
-            </div>}
-            {w.results && heatmap.enabled && !heatmap.range && tab !== "Compare" && <div className="heatmap-notice" role="alert">
-              Distance map hidden: invalid colour range. <button onClick={() => setTab("Compare")}>Distance map settings</button>
-            </div>}
             <div className="workflow-tabs">
               {["Review", "Compare"].map((t) => (
                 <button
@@ -251,6 +241,8 @@ export function App() {
                     heatmap={heatmap}
                     ready={both && !!p?.alignment.confirmed && !!w.state?.measurementEngine?.available && !!w.state.measurementEngine.fullScanC2M}
                     engineUnavailable={w.state?.measurementEngine?.available === false}
+                    engineDetail={w.state?.measurementEngine?.detail ?? null}
+                    voxelRequest={voxelRequest}
                     engineOutdated={!!w.state && w.state.measurementEngine?.fullScanC2M !== true}
                     results={w.results}
                     busy={w.busy}
@@ -279,6 +271,24 @@ export function App() {
                 />
               )}
             </div>
+            {w.results && heatmap.error && <div className="heatmap-notice" role="alert">
+              Distance map: {heatmap.error} <button onClick={heatmap.retry}>Retry distance map</button>
+            </div>}
+            {w.results && heatmap.enabled && !heatmap.range && tab !== "Compare" && <div className="heatmap-notice" role="alert">
+              Distance map hidden: invalid colour range. <button onClick={() => setTab("Compare")}>Distance map settings</button>
+            </div>}
+            {w.errorInfo && (
+              <ErrorBanner info={w.errorInfo} onDismiss={w.dismissError} onAction={action => {
+                switch (action) {
+                  case "reconnect": w.reconnect(); break;
+                  case "reload-scan": w.reloadScan(); break;
+                  case "reload-results": w.reloadResults(); break;
+                  case "use-voxel": setVoxelRequest(value => value + 1); w.dismissError(); setTab("Compare"); break;
+                  case "retry-compare": if (!w.retryComparison()) w.dismissError(); setTab("Compare"); break;
+                  case "compare-settings": w.dismissError(); setTab("Compare"); break;
+                }
+              }} />
+            )}
           </aside>
         </main>
     </>

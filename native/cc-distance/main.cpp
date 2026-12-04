@@ -12,6 +12,8 @@
 #include <stdexcept>
 
 namespace {
+constexpr char protocol[] = "HM2M0002";
+
 template<typename T> T read(std::istream& in) {
     T value{};
     if (!in.read(reinterpret_cast<char*>(&value), sizeof(value)))
@@ -38,22 +40,27 @@ int main(int argc, char** argv) {
         const std::uint32_t endian = 1;
         if (*reinterpret_cast<const unsigned char*>(&endian) != 1)
             throw std::runtime_error("Worker requires little-endian coordinates");
+        if (argc == 2 && std::strcmp(argv[1], "--protocol") == 0) {
+            std::cout << protocol << '\n';
+            return 0;
+        }
         if (argc != 3) throw std::runtime_error("Expected input and output file paths");
         std::ifstream in(argv[1], std::ios::binary);
         if (!in) throw std::runtime_error("Could not open worker input");
         std::array<char, 8> magic{};
-        if (!in.read(magic.data(), magic.size()) || std::memcmp(magic.data(), "HM2M0001", 8))
+        if (!in.read(magic.data(), magic.size()) || std::memcmp(magic.data(), protocol, 8))
             throw std::runtime_error("Invalid worker input signature");
         const auto vertexCount = read<std::uint32_t>(in);
         const auto triangleCount = read<std::uint32_t>(in);
         const auto pointCount = read<std::uint32_t>(in);
         const auto level = read<std::uint32_t>(in);
-        if (!vertexCount || !triangleCount || !pointCount || level < 1 || level > 10)
+        const auto batchSize = read<std::uint32_t>(in);
+        if (!vertexCount || !triangleCount || !pointCount || !batchSize || level < 1 || level > 10)
             throw std::runtime_error("Invalid geometry count or octree level");
 
-        CCCoreLib::PointCloud vertices, cloud, closest;
+        CCCoreLib::PointCloud vertices;
         CCCoreLib::SimpleMesh mesh(&vertices);
-        if (!vertices.reserve(vertexCount) || !cloud.reserve(pointCount) || !mesh.reserve(triangleCount))
+        if (!vertices.reserve(vertexCount) || !mesh.reserve(triangleCount))
             throw std::runtime_error("Could not reserve geometry");
         for (std::uint32_t i = 0; i < vertexCount; ++i) vertices.addPoint(point(in));
         for (std::uint32_t i = 0; i < triangleCount; ++i) {
@@ -62,9 +69,6 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Triangle index outside vertex array");
             mesh.addTriangle(a, b, c);
         }
-        for (std::uint32_t i = 0; i < pointCount; ++i) cloud.addPoint(point(in));
-        if (in.peek() != std::char_traits<char>::eof()) throw std::runtime_error("Unexpected trailing worker input");
-        if (!cloud.enableScalarField()) throw std::runtime_error("Could not allocate distance field");
 
         CCCoreLib::DistanceComputationTools::Cloud2MeshDistancesComputationParams params;
         params.octreeLevel = static_cast<unsigned char>(level);
@@ -72,27 +76,39 @@ int main(int argc, char** argv) {
         params.useDistanceMap = false;
         params.signedDistances = false;
         params.robust = true;
-        params.multiThread = false;
-        params.CPSet = &closest;
-        const int result = CCCoreLib::DistanceComputationTools::computeCloud2MeshDistances(&cloud, &mesh, params);
-        if (result != 0 || closest.size() != pointCount)
-            throw std::runtime_error("CCCoreLib C2M failed: " + std::to_string(result));
 
         std::ofstream out(argv[2], std::ios::binary | std::ios::trunc);
         if (!out.write("HM2R0001", 8)) throw std::runtime_error("Could not open worker output");
         write(out, pointCount);
-        for (std::uint32_t i = 0; i < pointCount; ++i) {
-            const double distance = cloud.getPointScalarValue(i);
-            const double triangle = closest.getPointScalarValue(i);
-            const CCVector3* p = closest.getPoint(i);
-            if (!std::isfinite(distance) || distance < 0 || !std::isfinite(triangle) ||
-                triangle < 0 || triangle >= triangleCount || std::floor(triangle) != triangle ||
-                !std::isfinite(p->x) || !std::isfinite(p->y) || !std::isfinite(p->z))
-                throw std::runtime_error("Invalid CCCoreLib result");
-            write(out, distance);
-            write(out, p->x); write(out, p->y); write(out, p->z);
-            write(out, static_cast<std::uint32_t>(triangle));
+        std::uint32_t processed = 0;
+        while (processed < pointCount) {
+            const auto count = read<std::uint32_t>(in);
+            if (!count || count > batchSize || count > pointCount - processed)
+                throw std::runtime_error("Invalid point batch size");
+            CCCoreLib::PointCloud cloud, closest;
+            if (!cloud.reserve(count))
+                throw std::runtime_error("Could not reserve point batch");
+            for (std::uint32_t i = 0; i < count; ++i) cloud.addPoint(point(in));
+            if (!cloud.enableScalarField()) throw std::runtime_error("Could not allocate distance field");
+            params.CPSet = &closest;
+            const int result = CCCoreLib::DistanceComputationTools::computeCloud2MeshDistances(&cloud, &mesh, params);
+            if (result != 0 || closest.size() != count)
+                throw std::runtime_error("CCCoreLib C2M failed: " + std::to_string(result));
+            for (std::uint32_t i = 0; i < count; ++i) {
+                const double distance = cloud.getPointScalarValue(i);
+                const double triangle = closest.getPointScalarValue(i);
+                const CCVector3* p = closest.getPoint(i);
+                if (!std::isfinite(distance) || distance < 0 || !std::isfinite(triangle) ||
+                    triangle < 0 || triangle >= triangleCount || std::floor(triangle) != triangle ||
+                    !std::isfinite(p->x) || !std::isfinite(p->y) || !std::isfinite(p->z))
+                    throw std::runtime_error("Invalid CCCoreLib result");
+                write(out, distance);
+                write(out, p->x); write(out, p->y); write(out, p->z);
+                write(out, static_cast<std::uint32_t>(triangle));
+            }
+            processed += count;
         }
+        if (in.peek() != std::char_traits<char>::eof()) throw std::runtime_error("Unexpected trailing worker input");
         out.flush();
         if (!out) throw std::runtime_error("Could not finish worker output");
         return 0;

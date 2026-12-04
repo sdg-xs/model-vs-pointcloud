@@ -6,13 +6,40 @@ Existing storage paths, Python module names and environment variables retain the
 
 ## Native web workspace
 
-On Windows, install Python 3.11, Node.js/npm, Git, and Visual Studio C++ Build Tools with CMake. From this directory in PowerShell:
+### Quick start (fresh clone)
+
+On Windows, install these once:
+
+- [Python 3.11](https://www.python.org/downloads/) with the `py` launcher
+- [Node.js 22 LTS](https://nodejs.org/) (includes npm)
+- [Git](https://git-scm.com/)
+- [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the **Desktop development with C++** workload (includes MSVC and CMake)
+
+Then, in PowerShell:
 
 ```powershell
+git clone https://github.com/sdg-xs/model-vs-pointcloud.git
+cd model-vs-pointcloud
 npm.cmd run dev
 ```
 
-On first run, the launcher installs the pinned JavaScript and Python dependencies and builds the pinned CCCoreLib worker if missing; this requires internet access. It starts the local API and Vite together. Open **http://127.0.0.1:5173** and press Ctrl+C in the terminal to stop both. Ports 5173 and 8765 must be free; stop an existing application instance before starting another. Create a project, upload an IFC or That Open Fragments (`.frag`) model and a Gaussian splat PLY site scan in either order, inspect and lock the scan placement, run a full-point comparison, then view the distance map. The native workspace no longer shows finding review, export, or selected-element panels; existing findings remain stored. After a service restart, select and reopen the project from the project list.
+Open **http://127.0.0.1:5173**. Nothing else needs to be installed by hand: the first run creates `.venv` and installs `requirements.txt`, runs `npm ci`, downloads the pinned CCCoreLib source and builds the comparison engine. Expect several minutes and internet access on first run; later starts take seconds and only rebuild what changed (for example after `git pull`).
+
+### Run the optimized build (deployment)
+
+After `npm run dev` has completed once (so `.venv`, `node_modules` and the comparison engine exist), stop it and run:
+
+```powershell
+npm.cmd run start
+```
+
+This builds the production frontend into `web/dist` and serves the app and API together from **http://127.0.0.1:8765**, without Vite or file watching. Project data is stored under `.hemyrso/workspaces` in the repository folder; back it up or keep it when updating. The service listens on loopback only and has no authentication, so it is for a single user on that machine; hosted multi-user deployment (Rayfin/Entra/OneLake) is a separate milestone.
+
+### Development
+
+On first run, the launcher installs the pinned JavaScript and Python dependencies and builds the pinned CCCoreLib worker if missing; this requires internet access. It starts the local API and Vite together. Open **http://127.0.0.1:5173** and press Ctrl+C in the terminal to stop both. While it runs, saving a Python file under `hemyrso/` restarts only the API, and saving `native/cc-distance/main.cpp` or its `CMakeLists.txt` rebuilds the C2M worker, so a browser refresh always reaches current backend code. A restart cancels any comparison that is running. Ports 5173 and 8765 must be free; stop an existing application instance before starting another. Create a project, upload an IFC or That Open Fragments (`.frag`) model and a Gaussian splat PLY site scan in either order, inspect and lock the scan placement, run a full-point comparison, then view the distance map. The native workspace no longer shows finding review, export, or selected-element panels; existing findings remain stored. After a service restart, select and reopen the project from the project list.
+
+Problems appear in a banner at the bottom of the right-hand workspace panel, below Review/Compare, with a plain-language cause, what to do next, and collapsible technical details you can copy. Where there is a direct fix, the banner offers it: **Run comparison again**, **Use voxel sampling** when a full-resolution run exceeds available memory, **Load scan again**, **Reload results** or **Retry now**. If the API stops, the status shows *Reconnecting…* and the workspace reconnects on its own; the banner appears only if the service stays unreachable for 15 seconds. Out-of-date project state is refreshed automatically before the message is shown, so repeat the action. An interrupted job is never resumed automatically.
 
 New comparisons require the native CCCoreLib worker described below. If it is missing, comparison is unavailable; the application does not fall back to another engine.
 
@@ -30,7 +57,7 @@ Unchanged models reopen from stored Fragments without reconversion. Conversion, 
 
 Imported `.frag` files retain their original conversion settings and do not include an IFC source artifact. Their stored coordination transform is reversed to recover project coordinates. Tessellation, element coverage and placement precision already baked into third-party files cannot be recovered; the importer records a provenance warning.
 
-The right-hand workspace contains scan placement and comparison. The native viewer decodes all finite source PLY centres for its point display. Use the viewer's **Points / 3DGS** switch to choose between points and Gaussian splats; their counts appear in the button tooltips. Choosing 3DGS turns off the distance map so the splats are visible. Full-resolution display uses more browser and GPU memory, and very large scans may exceed available resources. Workspace comparisons read every finite centre from the original PLY. Progress appears beneath **Run comparison**. C2M uses an automatically chosen octree level for spatial indexing; the level does not subsample the points. The current level selection is a point-count heuristic, not CloudCompare's complete auto-tuning algorithm. A conservative resource check considers available physical memory, temporary and result disk space, mesh size and the worker's 32-bit count limit. If the estimated resources are insufficient, the comparison fails explicitly rather than silently dropping points; use a smaller scan or free system resources. The estimate is not a guarantee, and resource availability can change. Region bounds and explicit voxel sampling remain available through the API, and historical runs retain their recorded sampling behavior. Toggle **Distance map** in the viewer toolbar and adjust its colour range in **Compare**. The range defaults to 0–80 mm; changing it does not change measurements or findings. Distances at or below the minimum are green, distances at or above the maximum are red, and intermediate colours interpolate across the range. The map shows scan-to-BIM distances on measured points. The Scan display preset shows the measured distance points without the model; Overlay adds the BIM. The raw scan points are hidden while the distance map is enabled so unmeasured points cannot be mistaken for measured evidence.
+The right-hand workspace contains scan placement and comparison. Click the 3D canvas to focus it; **W/S** move forward/back relative to the camera, **A/D** strafe, and **Q/E** move vertically. Hold **Shift** to move faster. Left-drag looks around from the camera position, right-drag pans, middle-drag orbits the target, and the wheel zooms. The native viewer decodes all finite source PLY centres for its point display. Use the viewer's **Points / 3DGS** switch to choose between points and Gaussian splats; their counts appear in the button tooltips. Choosing 3DGS turns off the distance map so the splats are visible. Full-resolution display uses more browser and GPU memory, and very large scans may exceed available resources. Workspace comparisons read every finite centre from the original PLY. Progress appears beneath **Run comparison**. C2M uses an automatically chosen octree level for spatial indexing; the level does not subsample the points. The worker keeps the model loaded and measures scan points in bounded batches; the batch size is derived from available physical memory and model size, up to 100,000 points. Full-resolution measurements are preserved in disk-backed result arrays and delivered to the viewer in bounded pages. The preflight estimates temporary staging and result-disk capacity, model size and the worker's 32-bit point-count limit; it rejects a run explicitly if the estimate is insufficient rather than silently dropping measurements. The estimate is not a guarantee, and resource availability can change. Explicit voxel sampling remains an opt-in alternative; region bounds and sampling controls are also available through the API. Historical NPZ results remain readable. For very large runs, the viewer displays at most one million evenly spaced measured points; the interface reports displayed and measured counts separately, and this display limit never changes stored measurements or findings. Toggle **Distance map** in the viewer toolbar and adjust its colour range in **Compare**. The range defaults to 0–80 mm; changing it does not change measurements or findings. Distances at or below the minimum are green, distances at or above the maximum are red, and intermediate colours interpolate across the range. The map shows scan-to-BIM distances on measured points. The Scan display preset shows the measured distance points without the model; Overlay adds the BIM. The raw scan points are hidden while the distance map is enabled so unmeasured points cannot be mistaken for measured evidence.
 
 The workspace uses an internal 20 mm comparison threshold for compatibility with existing results and findings; it is not a configurable pass/fail criterion in the visual-inspection interface. Saved runs retain their original threshold. Disable the distance map to return to the ordinary comparison overlay/category display.
 

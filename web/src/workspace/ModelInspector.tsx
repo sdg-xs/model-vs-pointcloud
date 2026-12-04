@@ -10,7 +10,7 @@ export function ModelInspector({ manifest, selection, properties, results, onFoc
   onIsolate: () => void;
 }) {
   const element = manifest?.elements.findIndex((e) => e.guid === selection?.guid) ?? -1;
-  const samples = element < 0 ? [] : results?.element_indices.flatMap((n, i) => n === element ? [i] : []) ?? [];
+  const samples = element < 0 ? [] : Array.from(results?.element_indices ?? []).flatMap((n, i) => n === element ? [i] : []);
   const accepted = samples.filter((i) => !results!.suspect[i]).length;
   return <section className="panel inspector" aria-label="Selected element">
     <h2>Selected element</h2>
@@ -20,7 +20,7 @@ export function ModelInspector({ manifest, selection, properties, results, onFoc
         <button disabled={element < 0} onClick={onFocus}>Focus</button>
         <button disabled={element < 0} onClick={onIsolate}>Isolate</button>
       </div>
-      {results && <p className="sample-summary">Sampled proximity: {accepted} / {samples.length} within tolerance
+      {results && <p className="sample-summary">Displayed sample proximity: {accepted} / {samples.length} within tolerance
         {samples.length > 0 && ` (${(100 * accepted / samples.length).toFixed(1)}%)`}</p>}
       <div className="properties"><dl>
         {properties && typeof properties === "object"

@@ -511,6 +511,10 @@ main {
   display: block;
   max-width: 100%;
 }
+.viewport canvas:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: -2px;
+}
 .empty-view {
   position: absolute;
   inset: 0;
@@ -720,16 +724,46 @@ main {
 }
 .error-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 15px;
-  margin: 12px 20px 0;
+  gap: 8px;
+  margin-top: 12px;
   padding: 12px;
   background: #fff0ee;
   color: #ae3425;
   border: 1px solid #ffd0c9;
   border-radius: 8px;
+  font-size: 12px;
   overflow-wrap: anywhere;
+}
+.error-banner-body {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.error-banner-body > span {
+  color: #6b2a21;
+}
+.error-banner details summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+.error-banner details code {
+  display: block;
+  margin: 6px 0;
+  padding: 6px 8px;
+  max-height: 120px;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #ffd0c9;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.error-banner > button {
+  flex-shrink: 0;
 }
 details {
   margin-top: 15px;
@@ -804,7 +838,7 @@ details p {
     padding: 4px;
   }
   .error-banner {
-    margin: 10px 12px 0;
+    margin-top: 10px;
   }
 }
 .saved-review {

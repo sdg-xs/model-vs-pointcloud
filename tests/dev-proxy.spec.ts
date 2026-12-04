@@ -46,8 +46,13 @@ try {
     assert.equal(seen.origin, origin.startsWith("http://") ? "http://127.0.0.1:8765" : origin, `Expect100 ${origin}`);
     assert.equal(seen.body, '{"proof":"expect-continue"}');
   }
-  console.log("PASS real Vite proxy GET/POST trusted-origin translation and foreign-origin preservation");
+  await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  const outage = await fetch(`http://127.0.0.1:${port}/api/state`);
+  assert.equal(outage.status, 503);
+  assert.equal(outage.headers.get("x-service-unreachable"), "1");
+  assert.deepEqual(await outage.json(), { detail: "The application service could not be reached" });
+  console.log("PASS real Vite proxy GET/POST trusted-origin translation, foreign-origin preservation and outage signalling");
 } finally {
   await vite.close();
-  await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  if (upstream.listening) await new Promise<void>((resolve) => upstream.close(() => resolve()));
 }

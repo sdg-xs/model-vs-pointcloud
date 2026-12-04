@@ -193,7 +193,8 @@ def test_native_boundary_review_and_worker_failure(tmp_path, monkeypatch):
         monkeypatch.setenv('HEMYRSO_C2M_WORKER', str(tmp_path / 'missing-worker'))
         assert client.post('/api/compare', json={'expected':expected(client)}).status_code == 200
         failed = wait(client)
-        assert failed['job']['status'] == 'failed' and 'worker not found' in failed['job']['error']
+        assert failed['job']['status'] == 'failed' and 'engine not found' in failed['job']['error']
+        assert failed['job']['kind'] == 'comparison'
         assert len(failed['project']['runs']) == 1
 
 
@@ -475,6 +476,14 @@ def test_upload_roundtrip_and_comparison(tmp_path, scan_first):
         assert result['suspect']==[False,False,True]
         assert result['distances_mm']==pytest.approx([0,10,40],abs=1)
         assert result['modelVersionId']=='model-v1'
+        metadata=client.get(f"/api/results/{result['id']}/metadata")
+        assert metadata.status_code==200
+        assert metadata.json()['sample_count']==3 and 'points' not in metadata.json()
+        first=client.get(f"/api/results/{result['id']}/chunks",params={'offset':0,'limit':2}).json()
+        second=client.get(f"/api/results/{result['id']}/chunks",params={'offset':2,'limit':2}).json()
+        assert first['count']==2 and first['distances_mm']==pytest.approx([0,10],abs=1)
+        assert second['offset']==2 and second['count']==1 and second['suspect']==[True]
+        assert client.get(f"/api/results/{result['id']}/chunks",params={'offset':0,'limit':100001}).status_code==400
         assert client.post('/api/workspaces/'+project_id+'/open').status_code==200
         assert client.get('/api/state').json()['project']['model_assets']==assets
 
@@ -774,13 +783,13 @@ def test_decoded_scan_tamper_rejected(tmp_path,phase):
             assert state['project']['runs']==[]
 
 
-def test_run_npz_tamper_rejected(tmp_path):
+def test_run_array_directory_tamper_rejected(tmp_path):
     app=create_app(root=tmp_path,import_scan=scan)
     with TestClient(app,base_url='http://127.0.0.1:8765') as client:
         project_id=ready_workspace(client)
         result=run_comparison(client)
         store=app.state.store
-        store.artifact(store.project['runs'][0]['artifact']).write_bytes(b'changed')
+        (store.artifact(store.project['runs'][0]['artifact']) / 'distances_mm.npy').write_bytes(b'changed')
         assert client.get('/api/results',params={'runId':result['id']}).status_code==409
         assert client.post('/api/workspaces/'+project_id+'/open').status_code==409
 

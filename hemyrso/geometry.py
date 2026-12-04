@@ -1,5 +1,6 @@
 """Metre-based import, rigid alignment, and unsigned triangle-surface measurement."""
 import os
+import tempfile
 import time
 
 import numpy as np
@@ -262,7 +263,8 @@ def _comparison_inputs(vertices, faces, triangle_elements, points, matrix, bound
     return vertices, faces, mapping, points, bounds
 
 
-def _automatic_scan_points(path, matrix, bounds, voxel_mm, capacity, progress, limiting_resource='device resources'):
+def _automatic_scan_points(path, matrix, bounds, voxel_mm, capacity, progress,
+                           limiting_resource='device resources', storage_path=None):
     _, offset, declared, dtype, _ = _ply_layout(path)
     matrix = _matrix(matrix)
     if bounds is not None:
@@ -271,7 +273,9 @@ def _automatic_scan_points(path, matrix, bounds, voxel_mm, capacity, progress, l
             raise ValueError('Bounds must be finite minimum and maximum metre coordinates')
         bounds = bounds_array.tolist()
     vertices = np.memmap(path, dtype=dtype, mode='r', offset=offset, shape=(declared,))
-    retained = np.empty((0, 3), dtype=np.float64)
+    full_storage = storage_path is not None and voxel_mm is None
+    retained = (np.memmap(storage_path, dtype='<f8', mode='w+', shape=(declared, 3))
+                if full_storage else np.empty((0, 3), dtype=np.float64))
     chunks = []
     valid_count = eligible_count = 0
     chunk = min(1000000, max(10000, capacity))
@@ -290,16 +294,25 @@ def _automatic_scan_points(path, matrix, bounds, voxel_mm, capacity, progress, l
         if len(points):
             if voxel_mm is None:
                 if eligible_count > capacity:
+                    if full_storage:
+                        retained.flush()
+                        retained._mmap.close()
                     raise RuntimeError(f'Estimated {limiting_resource} is insufficient for all selected points; '
                                        'use a smaller scan or free system resources')
-                chunks.append(points)
+                if full_storage:
+                    retained[eligible_count - len(points):eligible_count] = points
+                else:
+                    chunks.append(points)
             else:
                 retained = _voxel_sample(np.concatenate([retained, points]), voxel_mm / 1000)
                 if len(retained) > capacity:
                     raise RuntimeError(f'Estimated {limiting_resource} is insufficient for the voxel sample; '
                                        'narrow the region or increase the voxel size')
     del block, vertices
-    if voxel_mm is None and chunks:
+    if full_storage:
+        retained.flush()
+        retained = retained[:eligible_count]
+    elif voxel_mm is None and chunks:
         retained = np.concatenate(chunks)
     if not len(retained):
         raise ValueError('No scan points in the selected region')
@@ -343,13 +356,92 @@ def compare_native(vertices, faces, triangle_elements, points, matrix, bounds=No
             _settings(voxel_mm, 1)
         if not np.isfinite(tolerance_mm) or tolerance_mm <= 0:
             raise ValueError('Tolerance must be positive and finite')
-        if not c2m.worker_path().is_file():
-            raise RuntimeError(f'CCCoreLib worker not found: {c2m.worker_path()}. Build the native worker before comparing.')
+        engine = c2m.worker_status()
+        if not engine['available']:
+            raise RuntimeError(engine['detail'])
         vertices, faces, mapping = _comparison_mesh(vertices, faces, triangle_elements)
         capacity = c2m.automatic_capacity(vertices, faces, result_directory)
-        points, bounds, sampling = _automatic_scan_points(source_path, matrix, bounds, voxel_mm, capacity['capacity'], progress, capacity['limiting_resource'])
-        sampling.update(mode='full' if voxel_mm is None else 'voxel', source='original-ply', **capacity)
-        max_points = None
+        staging = tempfile.TemporaryDirectory(prefix='bimvscloud-c2m-')
+        points = records = None
+        outputs = {}
+        try:
+            stage = staging.name
+            points, bounds, sampling = _automatic_scan_points(
+                source_path, matrix, bounds, voxel_mm, capacity['capacity'], progress,
+                capacity['limiting_resource'], os.path.join(stage, 'selected-points.bin') if voxel_mm is None else None)
+            sampling.update(mode='full' if voxel_mm is None else 'voxel', source='original-ply', **capacity)
+            _stage(progress, 'Measuring exact cloud-to-mesh distances with CCCoreLib')
+            measured = c2m.measure(vertices, faces, points,
+                                   output_path=os.path.join(stage, 'worker-results.bin'),
+                                   return_records=True, batch_size=capacity['batch_capacity'])
+            records, origin = measured['records'], measured['origin']
+            batch_size = measured['engine']['batch_size']
+            count = len(points)
+            output_arrays = {
+                'distances_mm': ('<f8', (count,)),
+                'element_indices': ('<i8', (count,)),
+                'suspect': ('?', (count,)),
+                'closest_points': ('<f8', (count, 3)),
+                'triangle_indices': ('<i8', (count,)),
+                'attribution_ambiguous': ('?', (count,)),
+            }
+            outputs = {
+                key: np.lib.format.open_memmap(os.path.join(stage, key + '.npy'), mode='w+',
+                                               dtype=dtype, shape=shape)
+                for key, (dtype, shape) in output_arrays.items()
+            }
+            for start in range(0, count, batch_size):
+                end = min(start + batch_size, count)
+                batch = records[start:end]
+                triangles = batch['triangle'].astype(np.int64)
+                closest = batch['closest'].astype(np.float64) + origin
+                selected = vertices[faces[triangles]]
+                area = np.linalg.norm(np.cross(selected[:, 1] - selected[:, 0],
+                                               selected[:, 2] - selected[:, 0]), axis=1)
+                if (area == 0).any():
+                    raise ValueError('Native C2M selected a degenerate triangle')
+                ambiguous = np.zeros(end - start, dtype=bool)
+                for edge in range(3):
+                    edge_start = selected[:, edge]
+                    vector = selected[:, (edge + 1) % 3] - edge_start
+                    length2 = np.einsum('ij,ij->i', vector, vector)
+                    if (length2 == 0).any():
+                        raise ValueError('Native C2M selected a degenerate triangle')
+                    fraction = np.clip(np.einsum('ij,ij->i', closest - edge_start, vector) / length2, 0, 1)
+                    edge_distance = np.linalg.norm(closest - (edge_start + vector * fraction[:, None]), axis=1)
+                    ambiguous |= edge_distance <= c2m.MAX_ROUNDING_ERROR_M
+                distances = batch['distance'] * 1000
+                identifiers = mapping[triangles].copy()
+                identifiers[ambiguous] = -1
+                outputs['distances_mm'][start:end] = distances
+                outputs['element_indices'][start:end] = identifiers
+                outputs['suspect'][start:end] = distances > tolerance_mm
+                outputs['closest_points'][start:end] = closest
+                outputs['triangle_indices'][start:end] = triangles
+                outputs['attribution_ambiguous'][start:end] = ambiguous
+                _stage(progress, f'Preparing result batch {end:,}/{count:,}')
+            for output in outputs.values():
+                output.flush()
+            warnings = ['Unsigned point-to-surface distances are suspected deviations; unobserved surfaces remain unassessed.',
+                        'Triangle attribution is engine-selected and not proof of unique ownership; boundary attribution is unresolved.']
+            mapped_arrays = [points, records, *outputs.values()]
+            def cleanup():
+                for array in mapped_arrays:
+                    mapping_handle = getattr(array, '_mmap', None)
+                    if mapping_handle is not None and not mapping_handle.closed:
+                        mapping_handle.close()
+                staging.cleanup()
+            return dict(points=points, **outputs, sample_count=count, engine=measured['engine'],
+                        tolerance_mm=tolerance_mm, voxel_mm=voxel_mm, max_points=None, bounds=bounds,
+                        sampling=sampling, warnings=warnings, duration_s=time.perf_counter() - started,
+                        _cleanup=cleanup)
+        except Exception:
+            for array in [points, records, *outputs.values()]:
+                mapping_handle = getattr(array, '_mmap', None)
+                if mapping_handle is not None and not mapping_handle.closed:
+                    mapping_handle.close()
+            staging.cleanup()
+            raise
     _stage(progress, 'Measuring exact cloud-to-mesh distances with CCCoreLib')
     measured = c2m.measure(vertices, faces, points)
     triangles = measured['triangle_indices']

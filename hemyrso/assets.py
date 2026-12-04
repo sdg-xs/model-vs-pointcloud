@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 import numpy as np
 
-from .projects import ProjectStore, ProjectError, alignment, identity, offset_alignment
+from .projects import ProjectStore, ProjectError, alignment, identity, offset_alignment, replace
 
 
 def canonical_id(value):
@@ -108,7 +108,7 @@ class AssetStore(ProjectStore):
             # Renaming first makes the project disappear atomically; a failed cleanup leaves no listed remnant.
             trash = self.workspaces / ('deleting-' + str(uuid4()))
             try:
-                os.replace(directory, trash)
+                replace(directory, trash)
             except OSError:
                 raise ProjectError('Project files are in use; close them and retry', 409)
             shutil.rmtree(trash, ignore_errors=True)
@@ -143,7 +143,7 @@ class AssetStore(ProjectStore):
                 run['sources'] = {k:{field:v[field] for field in ('sha256','size')} for k,v in run.get('sources',{}).items()}
                 run.pop('artifact', None)
             return dict(project=project, job=copy.deepcopy(self.job),
-                measurementEngine=dict(name='CCCoreLib C2M', available=c2m.worker_path().is_file(), automaticSampling=True, fullScanC2M=True),
+                measurementEngine=dict(name='CCCoreLib C2M', **c2m.worker_status(), automaticSampling=True, fullScanC2M=True),
                 limits=dict(modelBytes=self.model_limit, scanBytes=self.scan_limit))
 
     def open_workspace(self, project_id):
@@ -160,7 +160,9 @@ class AssetStore(ProjectStore):
             self.project, self.model, self.scan = project, None, None
             self.job = project.get('job', dict(status='idle', stage='Opened', error=None))
             if self.job['status'] == 'running':
-                self.job = dict(status='interrupted', stage='Interrupted job', error='Retry required')
+                self.job = dict(status='interrupted', stage=self.job['stage'],
+                                error='Processing was interrupted because the application service restarted; run it again',
+                                **({'kind': self.job['kind']} if self.job.get('kind') else {}))
             # Hash every stored byte before restoring geometry.
             for descriptor in project['asset_registry'].values():
                 self.validated_artifact(descriptor['artifactId'])
@@ -181,47 +183,139 @@ class AssetStore(ProjectStore):
             raise ProjectError('Upload belongs to a different active workspace', 409)
 
     def save_arrays(self, name, data, keys):
-        reference = super().save_arrays(name, data, keys)
+        if self.project.get('workspace') and name.startswith('run-'):
+            reference = super().save_array_directory(name, data, keys)
+        else:
+            reference = super().save_arrays(name, data, keys)
         if self.project.get('workspace'):
-            actual = identity(self.artifact(reference))
-            self.project.setdefault('derived_artifacts', {})[reference] = dict(
-                sha256=actual['sha256'], byteLength=actual['size'],
-                arrays={key:dict(shape=list(np.asarray(data[key]).shape), dtype=str(np.asarray(data[key]).dtype)) for key in keys})
+            if self.artifact(reference).is_dir():
+                index = identity(self.artifact(reference) / 'index.json')
+                arrays = {}
+                byte_length = index['size']
+                for key in keys:
+                    actual = identity(self.artifact(reference) / (key + '.npy'))
+                    byte_length += actual['size']
+                    array = np.asarray(data[key])
+                    arrays[key] = dict(shape=list(array.shape), dtype=str(array.dtype),
+                                       sha256=actual['sha256'], byteLength=actual['size'])
+                self.project.setdefault('derived_artifacts', {})[reference] = dict(
+                    storage='npy-directory', indexSha256=index['sha256'],
+                    indexByteLength=index['size'], byteLength=byte_length, arrays=arrays)
+            else:
+                actual = identity(self.artifact(reference))
+                self.project.setdefault('derived_artifacts', {})[reference] = dict(
+                    sha256=actual['sha256'], byteLength=actual['size'],
+                    arrays={key:dict(shape=list(np.asarray(data[key]).shape), dtype=str(np.asarray(data[key]).dtype)) for key in keys})
         return reference
+
+    def _verified_array_directories(self):
+        if not hasattr(self, '_verified_arrays'):
+            self._verified_arrays = {}
+        return self._verified_arrays
+
+    def _legacy_array_cache(self):
+        if not hasattr(self, '_legacy_arrays'):
+            self._legacy_arrays = {}
+        return self._legacy_arrays
+
+    def _array_directory_signature(self, reference):
+        directory = self.artifact(reference)
+        signature = []
+        for path in sorted(directory.iterdir(), key=lambda item: item.name):
+            stat = path.lstat()
+            signature.append((path.name, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns,
+                              stat.st_ino, stat.st_mode))
+        return tuple(signature)
 
     def read_arrays(self, reference):
         if not self.project.get('workspace'):
             return super().read_arrays(reference)
         try:
             descriptor = self.project.get('derived_artifacts', {}).get(reference)
-            actual = identity(self.artifact(reference))
-            if not descriptor or actual['sha256'] != descriptor['sha256'] or actual['size'] != descriptor['byteLength']:
-                raise ValueError('Digest or size mismatch')
+            path = self.artifact(reference)
+            if not descriptor:
+                raise ValueError('Missing artifact descriptor')
+            if descriptor.get('storage') == 'npy-directory':
+                signature = self._array_directory_signature(reference)
+                verified = self._verified_array_directories().get(reference) == signature
+                index = path / 'index.json'
+                if not verified:
+                    if index.is_symlink() or not index.is_file():
+                        raise ValueError('Invalid array directory manifest file')
+                    actual_index = identity(index)
+                    if (actual_index['sha256'] != descriptor['indexSha256'] or
+                            actual_index['size'] != descriptor['indexByteLength']):
+                        raise ValueError('Manifest digest or size mismatch')
+                    inventory = json.loads(index.read_text(encoding='utf-8'))
+                    if (inventory.get('version') != 1 or not isinstance(inventory.get('arrays'), dict) or
+                            set(inventory['arrays']) != set(descriptor['arrays'])):
+                        raise ValueError('Array manifest inventory mismatch')
+                    expected_files = {'index.json'}
+                    for key, metadata in descriptor['arrays'].items():
+                        if not isinstance(key, str) or not key.isidentifier():
+                            raise ValueError('Invalid array name')
+                        filename = key + '.npy'
+                        expected_files.add(filename)
+                        array_path = path / filename
+                        if array_path.is_symlink() or not array_path.is_file():
+                            raise ValueError('Invalid array file')
+                        actual = identity(array_path)
+                        if actual['sha256'] != metadata['sha256'] or actual['size'] != metadata['byteLength']:
+                            raise ValueError('Array digest or size mismatch')
+                        if inventory['arrays'][key] != dict(
+                                file=filename, shape=metadata['shape'], dtype=metadata['dtype']):
+                            raise ValueError('Array manifest metadata mismatch')
+                    if {item[0] for item in signature} != expected_files:
+                        raise ValueError('Unexpected files in array artifact directory')
+            else:
+                stat = path.stat()
+                signature = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino)
+                cached = self._legacy_array_cache().get(reference)
+                if cached and cached[0] == signature:
+                    return cached[1]
+                actual = identity(path)
+                if actual['sha256'] != descriptor['sha256'] or actual['size'] != descriptor['byteLength']:
+                    raise ValueError('Digest or size mismatch')
+                verified = False
             arrays = super().read_arrays(reference)
             if set(arrays) != set(descriptor['arrays']):
                 raise ValueError('Array inventory mismatch')
-            for key, array in arrays.items():
-                metadata = descriptor['arrays'][key]
-                if list(array.shape) != metadata['shape'] or str(array.dtype) != metadata['dtype'] or not np.isfinite(array).all():
-                    raise ValueError('Array shape, dtype or values mismatch')
-            if reference == self.project['artifacts'].get('scan'):
-                self.validate_scan({**self.project['scan_summary'], **arrays})
+            if not verified:
+                for key, array in arrays.items():
+                    metadata = descriptor['arrays'][key]
+                    if list(array.shape) != metadata['shape'] or str(array.dtype) != metadata['dtype']:
+                        raise ValueError('Array shape, dtype or values mismatch')
+                    for start in range(0, len(array), 1_000_000):
+                        if not np.isfinite(array[start:start + 1_000_000]).all():
+                            raise ValueError('Array contains non-finite values')
+                if reference == self.project['artifacts'].get('scan'):
+                    self.validate_scan({**self.project['scan_summary'], **arrays})
+                else:
+                    run = next((r for r in self.project['runs'] if r['artifact'] == reference), None)
+                    if run:
+                        count = run['sample_count']
+                        if arrays['points'].shape != (count, 3) or any(arrays[k].shape != (count,) for k in ('distances_mm','element_indices','suspect')):
+                            raise ValueError('Run array counts mismatch')
+                        indices = arrays['element_indices']
+                        native = run.get('engine', {}).get('name') == 'CCCoreLib C2M'
+                        if native and (arrays.get('closest_points', np.empty((0,))).shape != (count, 3) or
+                                       arrays.get('triangle_indices', np.empty((0,))).shape != (count,) or
+                                       arrays.get('attribution_ambiguous', np.empty((0,))).shape != (count,)):
+                            raise ValueError('Native run array counts mismatch')
+                        if indices.dtype.kind not in 'iu':
+                            raise ValueError('Run element index mismatch')
+                        for start in range(0, count, 1_000_000):
+                            end = min(start + 1_000_000, count)
+                            batch = indices[start:end]
+                            if ((batch < (-1 if native else 0)).any() or (batch >= len(run['elements'])).any() or
+                                    (native and not np.array_equal(batch == -1, arrays['attribution_ambiguous'][start:end]))):
+                                raise ValueError('Run element index mismatch')
+            if descriptor.get('storage') == 'npy-directory':
+                self._verified_array_directories()[reference] = signature
             else:
-                run = next((r for r in self.project['runs'] if r['artifact'] == reference), None)
-                if run:
-                    count = run['sample_count']
-                    if arrays['points'].shape != (count, 3) or any(arrays[k].shape != (count,) for k in ('distances_mm','element_indices','suspect')):
-                        raise ValueError('Run array counts mismatch')
-                    indices = arrays['element_indices']
-                    native = run.get('engine', {}).get('name') == 'CCCoreLib C2M'
-                    if native and (arrays.get('closest_points', np.empty((0,))).shape != (count, 3) or
-                                   arrays.get('triangle_indices', np.empty((0,))).shape != (count,) or
-                                   arrays.get('attribution_ambiguous', np.empty((0,))).shape != (count,)):
-                        raise ValueError('Native run array counts mismatch')
-                    if (indices.dtype.kind not in 'iu' or (indices < (-1 if native else 0)).any() or
-                            (indices >= len(run['elements'])).any() or
-                            (native and not np.array_equal(indices == -1, arrays['attribution_ambiguous']))):
-                        raise ValueError('Run element index mismatch')
+                legacy_cache = self._legacy_array_cache()
+                legacy_cache.clear()
+                legacy_cache[reference] = (signature, arrays)
             return arrays
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise ProjectError('Stored derived artifact integrity check failed', 409) from error
@@ -229,8 +323,11 @@ class AssetStore(ProjectStore):
     def validate_scan(self, scan):
         points = np.asarray(scan['points'])
         count = scan['sample_count']
-        if type(count) is not int or count <= 0 or points.shape != (count, 3) or points.dtype.kind != 'f' or not np.isfinite(points).all():
+        if type(count) is not int or count <= 0 or points.shape != (count, 3) or points.dtype.kind != 'f':
             raise ValueError('Decoded scan point shape/count or values are invalid')
+        for start in range(0, count, 1_000_000):
+            if not np.isfinite(points[start:start + 1_000_000]).all():
+                raise ValueError('Decoded scan point shape/count or values are invalid')
         if not count <= scan['valid_count'] <= scan['declared_count'] or scan['excluded_count'] != scan['declared_count'] - scan['valid_count']:
             raise ValueError('Decoded scan counts are inconsistent')
 
@@ -522,7 +619,7 @@ class AssetStore(ProjectStore):
         destination = self.directory / 'assets'
         destination.mkdir(exist_ok=True)
         for path, descriptor in staged:
-            os.replace(path, destination / descriptor['artifactId'])
+            replace(path, destination / descriptor['artifactId'])
             self.project['asset_registry'][descriptor['artifactId']] = descriptor
 
     async def upload_scan(self, project_id, upload, expected):
@@ -577,7 +674,7 @@ class AssetStore(ProjectStore):
                             if scan.get('header_offset'):
                                 self.project['alignment'] = offset_alignment(scan['header_offset'], self.project['alignment']['revision'] + 1)
                             self.refresh_readiness()
-                    result = self.submit('Decoding uploaded splat PLY', work)
+                    result = self.submit('Decoding uploaded splat PLY', work, kind='scan')
                     return dict(scanVersionId=version, sourceSha256=descriptor['sha256'], **result)
         finally:
             self.cleanup_staging(staging,directory)
@@ -729,6 +826,40 @@ class AssetStore(ProjectStore):
                     **{k:v.tolist() for k,v in self.read_arrays(run['artifact']).items()}}
             result['sources']={k:{field:v[field] for field in ('sha256','size')} for k,v in result.get('sources',{}).items()}
             return result
+
+    def result_metadata(self, run_id=None):
+        with self.guard:
+            self.ready()
+            run = next((item for item in self.project['runs'] if item['id'] == (run_id or self.project['active_run'])), None)
+            if not run or (run_id is None and run['alignment_revision'] != self.project['alignment']['revision']):
+                raise ProjectError('No results for the requested run', 404 if run_id else 409)
+            excluded = {'artifact', 'elements', 'artifactHashes', 'scanGeometry', 'sources'}
+            metadata = {key: value for key, value in run.items() if key not in excluded}
+            metadata['sources'] = {key: {field: value[field] for field in ('sha256', 'size')}
+                                   for key, value in run.get('sources', {}).items()}
+            return metadata
+
+    def result_chunk(self, run_id, offset, limit):
+        if not 1 <= limit <= 100_000 or offset < 0:
+            raise ProjectError('Result chunk limit must be 1-100000 and offset must be nonnegative')
+        with self.guard:
+            self.ready()
+            run = next((item for item in self.project['runs'] if item['id'] == run_id), None)
+            if not run:
+                raise ProjectError('Run not found', 404)
+            arrays = self.read_arrays(run['artifact'])
+            end = min(offset + limit, run['sample_count'])
+            if offset >= end:
+                raise ProjectError('Result chunk offset is outside the run')
+            selection = slice(offset, end)
+            chunk = dict(offset=offset, count=end - offset,
+                         points=arrays['points'][selection].tolist(),
+                         distances_mm=arrays['distances_mm'][selection].tolist(),
+                         suspect=arrays['suspect'][selection].astype(bool, copy=False).tolist(),
+                         element_indices=arrays['element_indices'][selection].tolist())
+            if 'attribution_ambiguous' in arrays:
+                chunk['attribution_ambiguous'] = arrays['attribution_ambiguous'][selection].astype(bool, copy=False).tolist()
+            return chunk
 
     def finding(self, sample_index, state, notes, run_id=None):
         with self.guard:
